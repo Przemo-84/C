@@ -5,7 +5,14 @@
 #include <sys/time.h>
 #include <sys/ioctl.h>
 #include "httpServer.h"
+#include <chrono>
 #include "../headers/mainApp.h"
+
+#ifndef HELP_FUNCS
+
+    #include "../helpFunc/helpFuncs.h"
+
+#endif
 
 
 #ifndef JSON_CONVERT_FUNCS
@@ -21,20 +28,32 @@
 
 #endif
 
+using namespace chrono;
+
+#define timestamp_microseconds duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+
+
+
 const int mimeTypesCount = 3;
 const int httpProtocolsCount = 4;
 const int methodsCount = 9;
 
-char * methods_[methodsCount] = {"GET", "POST", "PUT", "OPTIONS", "HEAD", "TRACE", "DELETE", "PATH", "CONNECT"};
-char * httpProtocols[httpProtocolsCount] = { "HTTP/1.0", "HTTP/1.1", "HTTP/2.0", "HTTP/3.0" };
-char * mimeTypes[mimeTypesCount] = { "text/plain", "text/html", "application/json" };
+char * methods_[methodsCount] = {(char*)"GET", (char*)"POST", (char*)"PUT", (char*)"OPTIONS", (char*)"HEAD", (char*)"TRACE", (char*)"DELETE", (char*)"PATH", (char*)"CONNECT"};
+char * httpProtocols[httpProtocolsCount] = { (char*)"HTTP/1.0", (char*)"HTTP/1.1", (char*)"HTTP/2.0", (char*)"HTTP/3.0" };
+char * mimeTypes[mimeTypesCount] = { (char*)"text/plain", (char*)"text/html", (char*)"application/json" };
 
 rootingCallback rootingCallbackFunctions[] = {
 	{"GET", "/",(rooting_functionPointer)&send_serverStatus},
     {"GET", "/getJson",(rooting_functionPointer)&send_json},
+    {"POST", "/",(rooting_functionPointer)&get_json}
 };
 
 int rootingCallbackFunctions_size = sizeof(rootingCallbackFunctions) / sizeof(rootingCallback);
+
+queue<requestThread > rT_queue;
+
+bool is_init = false;
+
 
 http_server::http_server()
 {
@@ -58,34 +77,49 @@ http_server::~http_server()
 
 int http_server::init_server(int port)
 {
+    pthread_t pt;
+
+    is_init = true;
+
+    for (int i = 0; i < THREAD_POOL_COUNT; i++)
+    {
+        threadData * threadD = (threadData *)calloc(1, sizeof(threadData));
+        
+        sprintf(threadD->threadName, "Thread_id %d", i+1);
+        threadD->httpServer = (void * )this;
+
+        pthread_create(&pt, NULL, http_server::processRequest, (void*)threadD);
+
+        processRequest_thread.push_back(pt);
+    }
+
     memset(&sa1, 0, sizeof(sa1));
 
     s1 = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 
     sa1.sin_family = AF_INET;
-    sa1.sin_port = htons(port);
+    sa1.sin_port = htons((uint16_t)port);
     sa1.sin_addr.s_addr = inet_addr("127.0.0.1");
    /* sa1.sin_addr.s_addr = htonl(INADDR_ANY);*/
 
     bind(s1, (sockaddr*)&sa1, sizeof(sa1));
     listen(s1, SOMAXCONN);
 
-    listen_thread = new thread(listenSocket, s1, this);
+    listen_thread = new thread(http_server::listenSocket, s1, this);
 
-    is_init = true;
     return 0;
 }
 
-int listenSocket(int s1_, http_server * httpServer)
+//bool http_server::is_requestThread_empty() { return !rT.empty();}
+
+
+int http_server::listenSocket(int s1_, http_server * httpServer)
 {
     sockaddr_in sa2;
     int s2=0;
     unsigned int len = 0;
-    pthread_t pt;
-    //timespec sleepTime = { 0,100000000 }; // 10 request per 1 scond limit
-    useconds_t usec = 1000;
-
-    //char buffer[MAX_REQ_RESP_BUFFER];
+ 
+    requestThread  rT;
 
     while (1)
     {
@@ -93,117 +127,239 @@ int listenSocket(int s1_, http_server * httpServer)
 
         len = sizeof(sa2);
 
-       //nanosleep(&sleepTime, NULL);
-        usleep(usec);
+        /* useconds_t usec = 1000;*/
 
-        s2 = accept(s1_, (sockaddr*)&sa2, &len);        if (s2 > 0)
+        //usleep(usec);
+
+        s2 = accept(s1_, (sockaddr*)&sa2, &len);  
+
+        if (s2 > 0)
         {
-            if (!httpServer->is_init)
+            if (!is_init)
             {
                 close(s2);
                 break;
             }
 
-                requestThread * rT = (requestThread*)calloc(1,sizeof(requestThread));
-                rT->sr.socket = s2;
-                memcpy(&rT->sr.sAddr, &sa2, sizeof(sa2));
-                rT->httpServer = httpServer;
-
-                pthread_create(&pt, NULL, processRequest, (void*)rT);
+            memset(&rT, 0, sizeof(requestThread));
                 
-            //}
+            rT.sr.socket = s2;
+            memcpy(&rT.sr.sAddr, &sa2, sizeof(sa2)); 
+
+            unique_lock<mutex> processReqMutex(httpServer->requestThread_queueMutex);
+                
+
+            while(rT_queue.size() >= MAX_ACCEPT_SOCKETS_COUNT)
+                httpServer->cv_threads.wait_for(processReqMutex, chrono::microseconds(3000));
+
+            if (is_init)
+            {
+                rT_queue.push(rT);
+                //httpServer->requestThread_queueMutex.unlock();
+                httpServer->cv_threads.notify_one();
+                //processReqMutex.unlock();
+                httpServer->cv_requestBuffer.notify_one();
+
+            }
+      
         }
         else break;
     }
-
-
 
     return 0;
 }
 
 
-void * processRequest(void * args)
+
+void * http_server::processRequest(void* args)
 {
-    requestThread * rT = (requestThread*)args;
-    http_server * httpS = (http_server*)rT->httpServer;
+    threadData  * threadD = (threadData*)args;
+    http_server * httpS = (http_server*)threadD->httpServer;
     pthread_t currentThread = pthread_self();
     request * req = NULL;
     int ret = 0;
-    int i = 0;
-    int licznik = 0;
-    char * host = NULL;
+    char* host = NULL;
     int recvLen = 0;
-    int isRecv = 0;
-    int s2 = rT->sr.socket;
     char buffer[MAX_REQ_RESP_BUFFER];
     fd_set fd;
-    struct timeval  tv = {0,300000};
+    struct timeval  tv = { 0,0 };
+    int reqStatus = 1; //0-complete | 1-timeout | 2-badrequest | 3-outfbound
 
+   
+    string contenLength_str("content-length");
 
-
-
-    lock_guard<mutex> * processReqMutex = new lock_guard<mutex>(httpS->requestMutex);
-
-   /* httpS->requestMutex.lock();*/
-    httpS->processRequest_thread.push_back(currentThread);
-    httpS->requestThreads_count++;
-
-  /*  httpS->requestMutex.unlock();*/
-
-    delete (processReqMutex);
-
-    memset(buffer, 0, MAX_REQ_RESP_BUFFER);
-
-    FD_ZERO(&fd);
-    FD_SET(s2, &fd);
-
-    ret = select(s2+1, &fd, NULL, NULL, &tv);
-
-    if (ret <= 0)
+    
+    while (is_init || !rT_queue.empty())
     {
-        send_serverError(s2, 408, "Request Timeout", 15, NULL, NULL);
-        close(s2);
-    }
-    else
-    {
-        ioctl(s2, FIONREAD, &isRecv);
 
-        if (isRecv <= 0)
-        {
-            send_serverError(s2, 403, "Forbidden", 9, NULL, NULL);
-            close(s2);
-        }
-        else
-        {
-            recvLen = recv(s2, buffer, MAX_REQ_RESP_BUFFER, 0);
+        unique_lock<mutex> requestThread_queueMutex(httpS->requestThread_queueMutex);
 
-            if (recvLen > 0)
+        httpS->cv_threads.wait(requestThread_queueMutex, [] { if (!rT_queue.empty() > 0 || !is_init) return true; else return false; });
+
+        if (!rT_queue.empty() )
+        {
+            requestThread rT = (requestThread)(rT_queue.front());
+
+            rT_queue.pop();
+
+            requestThread_queueMutex.unlock();
+          
+            //printf("\033[22;96m\nThread Name : %s | request buffer size = %d\033[22;0m\n", threadD->threadName, (int)rT_queue.size());
+
+            //cout.flush();
+
+            int s2 = rT.sr.socket;
+
+            memset(buffer, 0, MAX_REQ_RESP_BUFFER);
+
+            FD_ZERO(&fd);
+            FD_SET(s2, &fd);
+
+            unsigned long curr_timestamp = timestamp_microseconds;
+            unsigned long recv_timestamp = curr_timestamp + MAX_REEAD_SOCKET_TIMEOUT;
+
+            while (curr_timestamp < recv_timestamp)
             {
-                memcpy(rT->sr.buffer, buffer, recvLen);
-                rT->sr.recvLen = recvLen;
+                tv.tv_usec = (long)(recv_timestamp - curr_timestamp);
 
+                //printf("\n\n\033[36mcall select\033[0m");
+
+                ret = select(s2 + 1, &fd, NULL, NULL, &tv);
+
+
+                //printf("\n\n\033[33mrecive packet after %0.5f seconds\033[34m\n\n", recvTime);
+
+                //cout.flush();
+
+                if (ret <= 0)
+                    break;
+
+                memset(buffer, 0, MAX_REQ_RESP_BUFFER);
+
+                recvLen = (int)recv(s2, buffer,(size_t) MAX_REQ_RESP_BUFFER, 0);
+
+                //printf("packet size = %d\033[0m\n\n", recvLen);
+
+                //cout.flush();
+
+                if (recvLen > 0 && recvLen + rT.sr.recvLen < MAX_REQ_RESP_BUFFER)
+                {
+                    memcpy(&rT.sr.buffer[rT.sr.recvLen], buffer, (size_t)recvLen);
+                    rT.sr.recvLen += recvLen;
+                }
+                else
+                {
+                    if (recvLen + rT.sr.recvLen > MAX_REQ_RESP_BUFFER)
+                    {
+                        reqStatus = 3;
+                        break;
+                    }
+
+                    curr_timestamp = timestamp_microseconds;
+
+                    continue;
+                }
+
+                ULONG search_pointer = (ULONG)strstr(rT.sr.buffer, "\r\n\r\n");
+
+                if (search_pointer > 0)
+                {
+
+                    ULONG endBufforPointer = (ULONG)&rT.sr.buffer[strlen(rT.sr.buffer) - 1];
+
+                    int currentdHeaders_index = (int) (endBufforPointer - search_pointer);
+
+                    int bodyBufferIndex = (int)(rT.sr.recvLen - (currentdHeaders_index + 1)) + 4;
+
+                    string buffer_str(rT.sr.buffer);
+
+                    int contentLength_index = caseInsensitiveSubstringSearch(buffer_str, contenLength_str);
+
+                    int contentLength = 0;
+
+
+                    if (contentLength_index > 0)
+                    {
+                        contentLength = getContentLengthHeaderValue(rT.sr.buffer, contentLength_index + 14, rT.sr.recvLen);
+
+                        if (contentLength < 0)
+                        {
+                            reqStatus = 2;
+                            break;
+                        }
+
+                        int bodyLength = rT.sr.recvLen - bodyBufferIndex;
+
+                        if (bodyLength == contentLength)
+                        {
+                            reqStatus = 0;
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        if (search_pointer + 3 != ((ULONG)rT.sr.buffer) + strlen(rT.sr.buffer) - 1)
+                        {
+                            reqStatus = 2;
+                            break;
+                        }
+
+                        reqStatus = 0;
+                        break;
+                    }
+
+                }
+
+                curr_timestamp = timestamp_microseconds;
+
+            }
+
+            //printf("\n\033[35mRequest status = %d\033[0m\n\n", reqStatus);
+
+            //cout.flush();
+
+            if (reqStatus == 1)
+            {
+                send_serverError(s2, 408, (char*)"Request Timeout", 15, NULL, false);
+                close(s2);
+            }
+            else if (reqStatus == 2)
+            {
+                send_serverError(s2, 400, (char*)"Bad Request", 11, NULL, false);
+                close(s2);
+            }
+            else if (reqStatus == 3)
+            {
+                send_serverError(s2, 413, (char*)"Content Too Large", 17, NULL, false);
+                close(s2);
+            }
+            else if (reqStatus == 0)
+            {
                 req = (request*)calloc(1, sizeof(request));
 
                 req->bodyBuffer = NULL;
                 req->headers = NULL;
                 req->params = NULL;
 
-                /*  printf("\033[22;033m");
-                printf("\n\n");
-                printf("%s", rT->sr.buffer);
-                printf("\033[22;0m");
-                printf("\n\n");
-                cout.flush();*/
+                //printf("\033[22;033m");
+                //printf("\n\n");
+                //printf("%s", rT.sr.buffer);
+                //printf("\033[22;0m");
+                //printf("\n\n");
+                //printf("Thread Name : %s", threadD->threadName);
+                //printf("\n\n");
+
+                cout.flush();
 
                 req->max_requestHeaders_count = MAX_REQUEST_HEADER;
 
                 req->max_requestParams_count = MAX_REQUEST_PARAMS;
 
-                ret = requestParse(rT->sr.buffer, rT->sr.recvLen, req);
+                ret = requestParse(rT.sr.buffer, rT.sr.recvLen, req);
 
                 if (ret != 0)
                 {
-                    send_serverError(rT->sr.socket, 500, "Bad Getway", 10);
+                    send_serverError(rT.sr.socket, 500, (char*)"Bad Getway", 10, NULL, false);
 
                     clearRequestPointers(req);
 
@@ -212,54 +368,57 @@ void * processRequest(void * args)
                     free(req);
                     req = NULL;
 
-                    close(rT->sr.socket);
+                    close(rT.sr.socket);
 
                 }
                 else
                 {
-                    host = inet_ntoa(rT->sr.sAddr.sin_addr);
+                    host = inet_ntoa(rT.sr.sAddr.sin_addr);
                     strcpy(req->host, host);
 
-                    requestRoute(rT->sr.socket, rT->sr.sAddr, req, currentThread);
+                    httpS->requestRoute(rT.sr.socket, rT.sr.sAddr, req, currentThread);
 
                 }
-            }
-            else
-            {
-                send_serverError(s2, 403, "Forbidden", 9, NULL, NULL);
 
-                close(s2);
             }
         }
+        else
+            requestThread_queueMutex.unlock();
+   
     }
+
+    //printf("\033[22;36m\nExit Thread name : %s\n\033[0m", threadD->threadName);
+    //cout.flush();
  
     free(args);
     args = NULL;
 
-    processReqMutex = new lock_guard<mutex>(httpS->requestMutex);
+    contenLength_str.~string();
 
-    //httpS->requestMutex.lock();
+    lock_guard<mutex> * processReqMutex = new lock_guard<mutex>(httpS->request_threadMutex);
 
-    for (int i = 0; i < httpS->processRequest_thread.size(); i++)
+    //httpS->request_threadMutex.lock();
+
+    for (int i = 0; i < (int)httpS->processRequest_thread.size(); i++)
     {
         if (httpS->processRequest_thread[i] == currentThread)
         {
             httpS->processRequest_thread.erase(httpS->processRequest_thread.begin() + i);
-            httpS->requestThreads_count--;
             break;
         }
     }
 
-    //httpS->requestMutex.unlock();
+    //httpS->request_threadMutex.unlock();
 
     delete(processReqMutex);
+
 
     pthread_detach(currentThread);
 
     return NULL;
 }
 
-int requestParse(char * buffer, int bufferLen, request * req)
+int http_server::requestParse(char * buffer, int bufferLen, request * req)
 {
     int pos = 0;
     int i,j;
@@ -613,7 +772,7 @@ int requestParse(char * buffer, int bufferLen, request * req)
     return 0;
 }
 
-int responseParse(char * buffer, int bufferLen, response * resp)
+int http_server::responseParse(char * buffer, int bufferLen, response * resp)
 {
     int i = 0, j = 0, pos = 0;
     char statusCode[3];
@@ -879,7 +1038,7 @@ int responseParse(char * buffer, int bufferLen, response * resp)
     return 0;
 }
 
-int clearRequestPointers(request * req) 
+int http_server::clearRequestPointers(request * req)
 {
     if (req != NULL)
     {
@@ -907,7 +1066,7 @@ int clearRequestPointers(request * req)
     return 0;
 }
 
-int clearResponsePointers(response * resp)
+int http_server::clearResponsePointers(response * resp)
 {
     if (resp != NULL)
     {
@@ -928,7 +1087,7 @@ int clearResponsePointers(response * resp)
     return 0;
 }
 
-bool getRequestHeader(req_resp_header* in_requestHeaders, int in_headersSize, req_resp_header* out_requestHeader, char* keyName, int keyName_size) {
+bool http_server::getRequestHeader(req_resp_header* in_requestHeaders, int in_headersSize, req_resp_header* out_requestHeader, char* keyName, int keyName_size) {
 
     if (in_requestHeaders == NULL || out_requestHeader == NULL || keyName == NULL || keyName_size <= 0 || in_headersSize <= 0)
         return false;
@@ -948,12 +1107,12 @@ bool getRequestHeader(req_resp_header* in_requestHeaders, int in_headersSize, re
     return false;
 }
 
-bool getResponseHeader(vector<req_resp_header>* in_responseHeaders, req_resp_header * out_requestHeader, char* keyName, int keyName_size)
+bool http_server::getResponseHeader(vector<req_resp_header>* in_responseHeaders, req_resp_header * out_requestHeader, char* keyName, int keyName_size)
 {
     if (in_responseHeaders == NULL || out_requestHeader == NULL || keyName == NULL || keyName_size <= 0)
         return false;
 
-    for (int i = 0; i < in_responseHeaders->size(); i++)
+    for (int i = 0; i < (int)in_responseHeaders->size(); i++)
     {
         if (strncmp(in_responseHeaders->at(i).header_key, keyName, keyName_size) == 0)
         {
@@ -968,7 +1127,7 @@ bool getResponseHeader(vector<req_resp_header>* in_responseHeaders, req_resp_hea
     return false;
 }
 
-int clearCookies(vector<request_cookie> * cookies)
+int http_server::clearCookies(vector<request_cookie> * cookies)
 {
     if (cookies == NULL)
         return 1;
@@ -979,7 +1138,7 @@ int clearCookies(vector<request_cookie> * cookies)
     return 0;
 }
 
-int parseCookie(char * buffer, int bufferLen, vector<request_cookie> * req_cookies)
+int http_server::parseCookie(char * buffer, int bufferLen, vector<request_cookie> * req_cookies)
 {
     int retVal = 0;
     int pos = 0;
@@ -1089,18 +1248,18 @@ int parseCookie(char * buffer, int bufferLen, vector<request_cookie> * req_cooki
 }
 
 
-bool getCookie(vector<request_cookie>* req_cookies, char * cookieName, char * returnValue, int returnValue_size)
+bool http_server::getCookie(vector<request_cookie>* req_cookies, char * cookieName, char * returnValue, int returnValue_size)
 {
     if (req_cookies == NULL || cookieName == NULL || returnValue == NULL || returnValue_size <= 0)
         return false;
 
     memset(returnValue, 0, returnValue_size);
 
-    for (int i = 0; i < req_cookies->size(); i++)
+    for (int i = 0; i < (int)req_cookies->size(); i++)
     {
         if (strcmp(req_cookies->at(i).cookie_name, cookieName) == 0)
         {
-            if (strlen(req_cookies->at(i).cookie_value) > returnValue_size)
+            if ((int)strlen(req_cookies->at(i).cookie_value) > returnValue_size)
                 return false;
             strncpy(returnValue, req_cookies->at(i).cookie_value, strlen(req_cookies->at(i).cookie_value));
 
@@ -1117,6 +1276,10 @@ void http_server::claerThreads()
 
     printf("Czakam na zakończenie obsługi rządań...\n\n");
 
+    printf("\033[22;0m");
+
+    cout.flush();
+
     lock_guard<mutex> clearMutexG(mutex_);
 
   /*  mutex_.lock();*/
@@ -1129,8 +1292,11 @@ void http_server::claerThreads()
 
     clearMutexG.~lock_guard();
 
+
     while (processRequest_thread.size() > 0)
     {
+        cv_threads.notify_all();
+        cv_requestBuffer.notify_one();
         sleep(5);    
     }
 
@@ -1140,10 +1306,10 @@ void http_server::claerThreads()
 
     printf("\033[22;36m");
 
-    printf("Zakończono obługę rządań. Dezaktywacja programu...\n\n");
+    printf("\n\nZakończono obługę rządań. Dezaktywacja programu...\n\n");
 }
 
-int setResponseStatus(response * resp, int statusCode)
+int http_server::setResponseStatus(response * resp, int statusCode)
 {
     if (resp != NULL)
     {
@@ -1153,7 +1319,7 @@ int setResponseStatus(response * resp, int statusCode)
         return -1;
     return 0;
 }
-int setResponseMessage(response * resp, char * message, int messageSize)
+int http_server::setResponseMessage(response * resp, char * message, int messageSize)
 {
     if (resp != NULL)
     {
@@ -1167,7 +1333,7 @@ int setResponseMessage(response * resp, char * message, int messageSize)
     else return -1;
     return 0;
 }
-int setResponseContentType(response * resp, int contentType)
+int http_server::setResponseContentType(response * resp, int contentType)
 {
     if (resp != NULL)
     {
@@ -1180,7 +1346,7 @@ int setResponseContentType(response * resp, int contentType)
 
     return 0;
 }
-int addResponseBuffer(response * resp, char * buffer, int bufferSize)
+int http_server::addResponseBuffer(response * resp, char * buffer, int bufferSize)
 {
     if (resp != NULL)
     {
@@ -1194,7 +1360,7 @@ int addResponseBuffer(response * resp, char * buffer, int bufferSize)
 
     return 0;
 }
-int addResponseHeader_item(response * resp, char* name, int nameSize, char* value, int valueSize)
+int http_server::addResponseHeader_item(response * resp, char* name, int nameSize, char* value, int valueSize)
 {
     req_resp_header rs;
 
@@ -1214,7 +1380,7 @@ int addResponseHeader_item(response * resp, char* name, int nameSize, char* valu
 
     return 0;
 }
-int addResponseJSON_item(response * resp, char * key, int keySize, char * value, int valueSize)
+int http_server::addResponseJSON_item(response * resp, char * key, int keySize, char * value, int valueSize)
 {
     json_body jb;
 
@@ -1235,7 +1401,7 @@ int addResponseJSON_item(response * resp, char * key, int keySize, char * value,
     return 0;
 }
 
-int sendResponse(int s2, response * resp)
+int http_server::sendResponse(int s2, response * resp)
 {
     char buffer[MAX_REQ_RESP_BUFFER];
     req_resp_header  rs;
@@ -1302,10 +1468,10 @@ int sendResponse(int s2, response * resp)
 
     try 
     {
-        int len = strlen(buffer);
+        int len = (int)strlen(buffer);
         len += 1;
 
-        ret = send(s2, buffer, (size_t)len + 1, 0);
+        ret = (int)send(s2, buffer, (size_t)len + 1, 0);
     
     }
 
@@ -1318,7 +1484,7 @@ int sendResponse(int s2, response * resp)
 }
 
 
-int sendRequest(int s1, sockaddr_in sa1, request * req) {
+int http_server::sendRequest(int s1, sockaddr_in sa1, request * req) {
     
     char * buffer = NULL;
     unsigned int bufferLen = 0;
@@ -1328,13 +1494,13 @@ int sendRequest(int s1, sockaddr_in sa1, request * req) {
     if (req == NULL)
         return 1;
 
-    bufferLen = strlen(req->method) + strlen(req->protocol) + strlen(req->path) + strlen(req->host) + 12;
+    bufferLen = (unsigned int)(strlen(req->method) + strlen(req->protocol) + strlen(req->path) + strlen(req->host) + 12);
 
     for (i = 0; i < req->requestHeaders_count; i++)
-        bufferLen += strlen(req->headers[i].header_key) + strlen(req->headers[i].header_value) + 4;
+        bufferLen += (unsigned int)(strlen(req->headers[i].header_key) + strlen(req->headers[i].header_value) + 4);
 
     for (i = 0; i < req->requestParams_count; i++)
-        bufferLen += strlen(req->params[i].param_name) + strlen(req->params[i].param_value) + 2;
+        bufferLen += (unsigned int)(strlen(req->params[i].param_name) + strlen(req->params[i].param_value) + 2);
  
     bufferLen += req->bodyBuffer_size;
     bufferLen += 1000;
@@ -1368,8 +1534,8 @@ int sendRequest(int s1, sockaddr_in sa1, request * req) {
 
     try
     {
-       int len = strlen(buffer);
-       ret = send(s1, buffer, (size_t)len, 0);
+       int len = (int)strlen(buffer);
+       ret = (int)send(s1, buffer, (size_t)len, 0);
 
        free(buffer);
 
@@ -1385,21 +1551,20 @@ int sendRequest(int s1, sockaddr_in sa1, request * req) {
         return 1;
 }
 
-int requestRoute(int s2, sockaddr_in sa2, request * req, pthread_t currentThread)
+int http_server::requestRoute(int s2, sockaddr_in sa2, request * req, pthread_t currentThread)
 {
     bool is_root = false;
-    bool is_assync = false;
 
     rooting_callback_status rcs;
 
-    memset(&rcs, 0, sizeof(rooting_callback_status));
+    memset((void*) & rcs, 0, (size_t)sizeof(rooting_callback_status));
 
-    rcs.status - REQUEST_STATUS_FAILED;
+    rcs.status = REQUEST_STATUS_FAILED;
     rcs.returnValue = 0;
 
     for (int i = 0; i < rootingCallbackFunctions_size; i++)
     {
-        if ((strcmp(rootingCallbackFunctions[i].method, req->method) == 0) && (strcmp(rootingCallbackFunctions[i].path, req->path) == 0) || rootingCallbackFunctions[i].path == "*")
+        if ((strcmp(rootingCallbackFunctions[i].method, req->method) == 0 && strcmp(rootingCallbackFunctions[i].path, req->path) == 0) || (strcmp(rootingCallbackFunctions[i].path ,(char*)"*") ==0 ))
         {
             rcs = (*rootingCallbackFunctions[i].rfp)(s2, sa2, req, currentThread);
             is_root = true; 
@@ -1408,11 +1573,11 @@ int requestRoute(int s2, sockaddr_in sa2, request * req, pthread_t currentThread
     }
 
     if (!is_root)
-        send_serverError(s2, 404, "Not Found", 9, rcs.allow_origin, rcs.allow_credentials);
+        send_serverError(s2, 404, (char*)"Not Found", 9, rcs.allow_origin, rcs.allow_credentials);
     else if (rcs.status == REQUEST_STATUS_FAILED)
-        send_serverError(s2, 500, "Bad Getway", 10, rcs.allow_origin, rcs.allow_credentials);
+        send_serverError(s2, 500, (char*)"Bad Getway", 10, rcs.allow_origin, rcs.allow_credentials);
     else if(rcs.status == REQUEST_STATUS_FORBIDDEN)
-        send_serverError(s2, 403, "Forbidden", 9, rcs.allow_origin, rcs.allow_credentials);
+        send_serverError(s2, 403, (char *)"Forbidden", 9, rcs.allow_origin, rcs.allow_credentials);
     
     if (rcs.status != REQUEST_STATUS_PENDING)
     {

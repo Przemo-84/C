@@ -44,6 +44,8 @@ rooting_callback_status send_serverStatus(int s2, sockaddr_in sa2, request * req
 
 rooting_callback_status send_json(int s2, sockaddr_in sa2, request* req);
 
+rooting_callback_status get_json(int s2, sockaddr_in sa2, request* req);
+
 
 // Method POST
 
@@ -52,7 +54,7 @@ rooting_callback_status send_json(int s2, sockaddr_in sa2, request* req);
 // Not found route endpoint all methods
 
 
-rooting_callback_status send_serverError(int s2, int code, char* message, int messageSize, char * allow_origin = "*", bool allow_credentials = false);
+rooting_callback_status send_serverError(int s2, int code, char* message, int messageSize, char * allow_origin = (char*)"*", bool allow_credentials = false);
 
 
 // Method Options

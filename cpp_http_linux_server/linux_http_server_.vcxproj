@@ -107,6 +107,7 @@
     <TargetName>mainApp</TargetName>
   </PropertyGroup>
   <ItemGroup>
+    <ClCompile Include="helpFunc\helpFuncs.cpp" />
     <ClCompile Include="httpServer\httpServer.cpp" />
     <ClCompile Include="initDataEnv\initDataEnv.cpp" />
     <ClCompile Include="jsonConvert\jsonConv.cpp" />
@@ -116,6 +117,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="headers\mainApp.h" />
+    <ClInclude Include="helpFunc\helpFuncs.h" />
     <ClInclude Include="httpServer\httpServer.h" />
     <ClInclude Include="initDataEnv\initDataEnv.h" />
     <ClInclude Include="httpServer\routerFunc.h" />

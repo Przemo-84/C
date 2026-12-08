@@ -68,6 +68,18 @@ W przesłanej konfiguracji Visual Studio Debug x64 używa argumentów:
 
 Można je zmienić w **Właściwości projektu > Debugowanie > Argumenty programu**. Do kompilacji wybierz konfigurację `Debug|x64` i użyj polecenia **Build Solution/Kompiluj rozwiązanie**.
 
+## Konfiguracja puli wątków
+
+Wszystkie wartości zmienisz w pliku [`httpServer/httpServer.h`](httpServer/httpServer.h).
+
+| Stała | Wartość domyślna | Znaczenie |
+|---|---:|---|
+| `THREAD_POOL_COUNT` | 10 | Liczba wątków roboczych tworzonych przy starcie serwera. |
+| `MAX_ACCEPT_SOCKETS_COUNT` | 100 | Maksymalna liczba zaakceptowanych gniazd oczekujących w kolejce. Gniazda już obsługiwane przez workery są liczone osobno. |
+| `MAX_REEAD_SOCKET_TIMEOUT` | `6000000` µs (6 s) | Maksymalny czas na odczyt całego żądania HTTP, liczony od chwili pobrania gniazda z kolejki przez wątek roboczy. |
+
+Po zmianie wartości przebuduj projekt i uruchom ponownie serwer.
+
 ## Uruchomienie bez bazy danych
 
 Program ma dwa sposoby uruchamiania. Najpierw utwórz plik konfiguracyjny, a potem uruchom serwer, wskazując ten plik.
@@ -113,10 +125,11 @@ Uruchom program raz, sprawdź komunikat o zapisaniu danych, a potem przywróć a
 
 ### Testowe endpointy
 
-W aktualnym kodzie zdefiniowano dwa przykładowe endpointy:
+W aktualnym kodzie zdefiniowano trzy przykładowe endpointy:
 
 - `GET /` — zwraca prostą stronę HTML ze statusem serwera;
 - `GET /getJson` — zwraca przykładowy obiekt JSON.
+- `POST /` — przyjmuje obiekt JSON i zwraca jego zawartość jako JSON z kodem `200 OK`. Wymaga nagłówka `Content-Type: application/json` z dokładnie taką wartością, bez dodatkowych parametrów. Formatowanie odpowiedzi może różnić się od formatowania żądania.
 
 Aktualny kod wiąże gniazdo z adresem `127.0.0.1`, więc połączenia przychodzące z innych maszyn nie dotrą bezpośrednio do serwera. Przy wdrożeniu za reverse proxy może to być zamierzone; przy bezpośrednim dostępie z sieci trzeba odpowiednio zmienić adres wiązania.
 

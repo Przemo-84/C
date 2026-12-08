@@ -16,6 +16,9 @@
     <Filter Include="jsonConvert">
       <UniqueIdentifier>{cb416bc6-d5cf-428c-806d-ebd035cf086d}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helpFunc">
+      <UniqueIdentifier>{86e27c8a-442d-47e4-9c69-cf900e5ee0d4}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="headers\mainApp.h">
@@ -36,6 +39,9 @@
     <ClInclude Include="jsonConvert\jsonConv.h">
       <Filter>jsonConvert</Filter>
     </ClInclude>
+    <ClInclude Include="helpFunc\helpFuncs.h">
+      <Filter>helpFunc</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="initDataEnv\initDataEnv.cpp">
@@ -53,6 +59,9 @@
     </ClCompile>
     <ClCompile Include="jsonConvert\jsonConv.cpp">
       <Filter>jsonConvert</Filter>
+    </ClCompile>
+    <ClCompile Include="helpFunc\helpFuncs.cpp">
+      <Filter>helpFunc</Filter>
     </ClCompile>
   </ItemGroup>
 </Project>

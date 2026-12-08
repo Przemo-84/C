@@ -96,7 +96,7 @@ void handle_signal_terminate(int signal_num)
         lock_guard<mutex> mainApp_mut(mainApp_mutex);
 
        
-        httpServer->is_init = false;
+        //httpServer->is_init = false;
         close(httpServer->s1);
         httpServer->s1 = 0;
 
@@ -125,10 +125,9 @@ void handle_signal_terminate(int signal_num)
 
 int main(int argc, char* argv[])
 {
-
     fstream pl;
     dataConnections dataConnect;
-    int retCode, argIndex = 1, init_args_count = 2, run_args_count = 2;
+    int argIndex = 1, init_args_count = 2, run_args_count = 2;
     int dataConnect_argIndex = -1;
 
     char dataEnv[50];
@@ -346,7 +345,6 @@ int main(int argc, char* argv[])
 void * mainApp_commands( void * args)
 {
     char komenda[250];
-    int readLen = 0;    
 
     sleep(2);
 
@@ -373,7 +371,7 @@ void * mainApp_commands( void * args)
             /*mainApp_mutex.lock();
             httpServer->mutex_.lock();*/
 
-            httpServer->is_init = false;
+            //httpServer->is_init = false;
 
             close(httpServer->s1);
 
@@ -399,7 +397,7 @@ void * mainApp_commands( void * args)
             /*httpServer->mutex_.lock();
             mainApp_mutex.lock();*/
           
-            httpServer->is_init = false;
+            //httpServer->is_init = false;
 
             close(httpServer->s1);
             httpServer->s1 = 0;

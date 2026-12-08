@@ -20,7 +20,7 @@ int clearJsonObjectsPointers(json_object * jsonObject)
 		{
 			clearJsonObjectsPointers((json_object*)ki.next);
 
-			delete(ki.next); 
+			free(ki.next); 
 		}
 
 		if (!ki.arrayValues.empty())
@@ -47,13 +47,13 @@ int clearJsonObjectsArrays(vector<array_value> * arrayValues)
 		{
 			clearJsonObjectsArrays((vector<array_value> *)av.next);
 
-			delete(av.next);
+			free(av.next);
 		}
 		else if (av.jsonObject != NULL && av.item_type == OBJECT)
 		{
 			clearJsonObjectsPointers((json_object*)av.jsonObject);
 
-			delete(av.jsonObject);
+			free(av.jsonObject);
 		}
 
 		arrayValues->erase(arrayValues->begin());
@@ -67,7 +67,6 @@ int parse_json_array(char* buffer, int bufferLen, int* start_position, vector<ar
 {
 	int pos = 0;
 	int i = 0;
-	bool is_digit = false;
 	int retVal = 0;
 	array_value av;
 	bool is_value_first_slash = false;
@@ -311,7 +310,6 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object* 
 	key_item keyIt;
 	bool is_anyKey = false;
 	bool is_nextKey = false;
-	bool is_end = false;
 	bool is_value_first_slash = false;
 
 	if (start_position != NULL)
@@ -403,7 +401,7 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object* 
 		if (retVal != 0)
 			break;
 
-		memset(&keyIt, 0, sizeof(key_item));
+		memset((void*) & keyIt, 0, sizeof(key_item));
 		is_nextKey = false;
 
 		for (i = 0; i < MAX_KEY_NAME_SIZE; i++)
@@ -672,7 +670,7 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object* 
 
 				if (pos >= bufferLen)
 				{
-					retVal >= 38; break;
+					retVal = 38; break;
 				}
 
 			}
@@ -811,7 +809,7 @@ int stringfy_json_array(vector<array_value> * arrayValues, char * buffer, int bu
 	buffer[pos] = '[';
 	pos++;
 
-	for(int i = 0; i < arrayValues->size(); i++)
+	for(int i = 0; i < (int)arrayValues->size(); i++)
 	{
 		av = arrayValues->at(i);
 
@@ -834,7 +832,7 @@ int stringfy_json_array(vector<array_value> * arrayValues, char * buffer, int bu
 			retVal = stringify_json((json_object*)av.jsonObject, buffer, bufferLen, &pos);
 		else
 		{
-			arrayValue_buffer_size = strlen(av.array_value);
+			arrayValue_buffer_size = (int)strlen(av.array_value);
 
 			if (av.item_type == STRING)
 			{
@@ -849,7 +847,7 @@ int stringfy_json_array(vector<array_value> * arrayValues, char * buffer, int bu
 				buffer[pos] = '"';
 				pos++;
 
-				for (int i = 0; i < sizeof(av.array_value); i++)
+				for (int i = 0; i < (int)sizeof(av.array_value); i++)
 				{
 					if (av.array_value[i] == 0)
 					{
@@ -941,7 +939,7 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 	buffer[pos] = '{';
 	pos++;
 
-	for(int i = 0; i < jsonObject->key_items.size(); i++)
+	for(int i = 0; i < (int)jsonObject->key_items.size(); i++)
 	{
 		ki = jsonObject->key_items[i];
 
@@ -958,7 +956,7 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 
 		}
 
-		keyItem_buffer_size = strlen(ki.keyName) + 3;
+		keyItem_buffer_size = (int)strlen(ki.keyName) + 3;
 
 		if (ki.arrayValues.empty() && ki.next == NULL)
 		{
@@ -976,7 +974,7 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 
 				pos += keyItem_buffer_size;
 
-				for (int i = 0; i < sizeof(ki.value); i++)
+				for (int i = 0; i < (int)sizeof(ki.value); i++)
 				{
 					if (ki.value[i] == 0)
 					{
@@ -1018,7 +1016,7 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 			}
 			else
 			{
-				keyItem_buffer_size += strlen(ki.value);
+				keyItem_buffer_size += (int)strlen(ki.value);
 
 				if (pos + keyItem_buffer_size > bufferLen)
 				{
@@ -1086,19 +1084,18 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 
 int get_json_value(json_object * jsonObject, char * keyName, value_item * out_valueItem)
 {
-	int retVal = 0;
 	int pos = 0;
 	int i = 0, j = 0;
 	key_item * ki = NULL;
 	value_item  vi;
 	array_value * av = NULL;
 	vector<array_value> * av_v = NULL;
-	int keyNameSize = strlen(keyName);
+	int keyNameSize = (int)strlen(keyName);
 	char keyN[MAX_KEY_NAME_SIZE];
 	char key_array_index[MAX_KEY_NAME_SIZE];
 	json_object * jo;
 
-	const char jsonKey_exp[] = "^([a-zA-Z0-9]+(([_]+[a-zA-Z0-9]+)*([-][a-zA-Z0-9]+)*([.][a-zA-Z0-9]+)*(\\[[0-9]\\])*((\\[[1-9]\\d*\])+\\.[a-zA-Z0-9]+)*)*(\\[[1-9]\\d*\\])*)$";
+	const char jsonKey_exp[] = "^([a-zA-Z0-9]+(([_]+[a-zA-Z0-9]+)*([-][a-zA-Z0-9]+)*([.][a-zA-Z0-9]+)*(\\[[0-9]\\])*((\\[[1-9]\\d*])+\\.[a-zA-Z0-9]+)*)*(\\[[1-9]\\d*\\])*)$";
 	/*const char jsonKey_exp[] = "^([a-zA-Z0-9]+(([_]+[a-zA-Z0-9]+)*([-][a-zA-Z0-9]+)*([.][a-zA-Z0-9]+)*((\\[[1-9]\\d*\\])+\\.[a-zA-Z0-9]+)*)*(\\[[1-9]\\d*\\])*)$";*/
 	regex reqExp(jsonKey_exp, regex_constants::ECMAScript);
 
@@ -1127,7 +1124,7 @@ int get_json_value(json_object * jsonObject, char * keyName, value_item * out_va
 
 		ki = NULL;
 
-		for (j = 0; j < jo->key_items.size(); j++)
+		for (j = 0; j < (int)jo->key_items.size(); j++)
 		{
 			if (strcmp(keyN, jo->key_items.at(j).keyName) == 0)
 			{
@@ -1181,7 +1178,7 @@ int get_json_value(json_object * jsonObject, char * keyName, value_item * out_va
 
 				j = (int)atoi(key_array_index);
 
-				if (j > av_v->size() - 1)
+				if (j > (int)av_v->size() - 1)
 					return 6;
 
 				av = (array_value*)&av_v->at(j);

@@ -46,7 +46,7 @@ int sql_module::initConnection()
 
 	sprintf(connectionString, "Driver={PostgreSQL UNICODE};Server=%s;Port=%d;Database=%s;Uid=%s;Pwd=%s;", server_ip, port, dataBase, user, password);
 
-	for (int i = 0; i < CONNECTION_POLL_COUNT; i++)
+	for (int i = 0; i < (int)CONNECTION_POLL_COUNT; i++)
 	{
 		SQLHDBC hdbc = SQL_NULL_HDBC;
 
@@ -61,7 +61,7 @@ int sql_module::initConnection()
 
 		retcode = SQLSetConnectAttr(hdbc, SQL_LOGIN_TIMEOUT, (SQLPOINTER)10, 0);
 
-		retcode = SQLDriverConnect(hdbc, NULL, (SQLCHAR*)connectionString, strlen(connectionString), (SQLCHAR*)connStr_out, OUT_CONNECTION_STRING_BUFFER_SIZE, NULL, SQL_DRIVER_COMPLETE);
+		retcode = SQLDriverConnect(hdbc, NULL, (SQLCHAR*)connectionString, (SQLSMALLINT)strlen(connectionString), (SQLCHAR*)connStr_out, OUT_CONNECTION_STRING_BUFFER_SIZE, NULL, SQL_DRIVER_COMPLETE);
 
 		if (retcode != SQL_SUCCESS)
 		{
@@ -117,8 +117,6 @@ int sql_module::exampleFunction()
 	SQLRETURN retcode;
 	int retVal = 0;
 
-	
-
 	unique_lock<mutex> ul(poolMutex);
 
 	while (connectionPool.empty())
@@ -143,8 +141,14 @@ int sql_module::exampleFunction()
 			SQLFreeHandle(SQL_HANDLE_STMT, hstmt);
 	}
 
+	ul.lock();
+
 	connectionPool.push(hdbc_);
 
+	ul.unlock();
+
 	cv.notify_one();
+
+	return retVal;
 
 }

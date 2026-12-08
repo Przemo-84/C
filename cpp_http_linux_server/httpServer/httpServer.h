@@ -23,7 +23,6 @@
 
 #endif
 
-
 #define MAX_REQ_RESP_BUFFER 15000
 
 #define MAX_HEADER_KEY_SIZE 250
@@ -43,6 +42,12 @@
 #define MAX_COOKIE_VALUE_SIZE 200
 
 #define MAX_RESPONSE_MESSAGE_SIZE 150
+
+#define THREAD_POOL_COUNT 10
+
+#define MAX_ACCEPT_SOCKETS_COUNT 100
+
+#define MAX_REEAD_SOCKET_TIMEOUT 6000000 // max read socket timeout in microseconds(currnet timeout = 6s)
 
 
 #define NULL_BODY 0
@@ -145,11 +150,10 @@ struct requestThread
 	void * httpServer;
 };
 
-struct pendingRequestThread
+struct threadData
 {
-	pthread_t thread_id;
-	int s2;
-	sockaddr_in sa2;
+	char threadName[150];
+	void * httpServer;
 };
 
 typedef  rooting_callback_status (*rooting_functionPointer)(int s2, sockaddr_in sa2, request * req, pthread_t currentThread);
@@ -161,30 +165,29 @@ struct rootingCallback
 	rooting_functionPointer rfp;
 };
 
+
 class http_server
 {
 
 private:
 
+
 public:
 
-	queue<socket_request> socketRequests;
-
-	bool is_init = false;
 
 	thread * listen_thread = NULL;
 	pthread_t  * mainApp_thread;
 
-	int requestThreads_count = 0;
-
 	vector <pthread_t> processRequest_thread;
 
-	mutex mutex_, requestMutex;
+	condition_variable cv_threads;
+
+	condition_variable cv_requestBuffer;
+
+	mutex mutex_, request_threadMutex, requestThread_queueMutex, requsetBufferMutex;
 
 	sockaddr_in sa1;
 	int s1 = 0;
-	
-	void claerThreads();
 
 	http_server();
 
@@ -193,39 +196,40 @@ public:
 	int init_server(int port);
 
 
+	void claerThreads();
+
+	static int listenSocket(int s1, http_server* httpServer);
+
+	static void * processRequest(void* args);
+
+	int requestRoute(int s2, sockaddr_in sa2, request* req, pthread_t currentThread);
+
+	static int requestParse(char * buffer, int bufferLen, request *  req);
+	static int responseParse(char * buffer, int bufferLen, response * req);
+
+	static int clearRequestPointers(request * req);
+	static int clearResponsePointers(response * resp);
+
+	static bool getRequestHeader(req_resp_header * in_requestHeaders, int in_headersSize, req_resp_header * out_requestHeader, char * keyName, int keyName_size);
+	static bool getResponseHeader(vector<req_resp_header>* in_requestHeaders, req_resp_header* out_requestHeader, char* keyName, int keyName_size);
+
+	static int parseCookie(char* buffer, int bufferLen, vector<request_cookie>* req_cookies);
+	static bool getCookie(vector<request_cookie> * req_cookies, char* cookieName, char* returnValue, int returnValue_size);
+	static int clearCookies(vector<request_cookie>* cookies);
+
+
+	static int setResponseStatus(response * resp, int statusCode);
+	static int setResponseMessage(response * resp, char * message, int messageSize);
+	static int setResponseContentType(response * resp, int contentType);
+	static int addResponseBuffer(response * resp, char * buffer, int bufferSize);
+	static int addResponseHeader_item(response * resp, char * name, int nameSize, char * value, int valueSize);
+	static int addResponseJSON_item(response * resp, char * key, int keySize, char * value, int valueSize);
+
+	static int sendResponse(int s2, response * resp);
+
+	static int sendRequest(int s1, sockaddr_in sa1, request * req);
+
 };
 
 
-int listenSocket(int s1, http_server * httpServer);
-
-void * processRequest(void * args);
-
-
-int requestRoute(int s2, sockaddr_in sa2, request* req, pthread_t currentThread);
-
-
-int requestParse(char * buffer, int bufferLen, request * req);
-int responseParse(char* buffer, int bufferLen, response* req);
-
-int clearRequestPointers(request * req);
-int clearResponsePointers(response * resp);
-
-bool getRequestHeader(req_resp_header * in_requestHeaders, int in_headersSize, req_resp_header * out_requestHeader, char * keyName, int keyName_size);
-bool getResponseHeader(vector<req_resp_header> * in_requestHeaders, req_resp_header * out_requestHeader, char* keyName, int keyName_size);
-
-int parseCookie(char * buffer, int bufferLen, vector<request_cookie> * req_cookies);
-bool getCookie(vector<request_cookie>* req_cookies, char* cookieName, char* returnValue, int returnValue_size);
-int clearCookies(vector<request_cookie>* cookies);
-
-
-int setResponseStatus(response * resp, int statusCode);
-int setResponseMessage(response * resp, char * message, int messageSize);
-int setResponseContentType(response * resp, int contentType);
-int addResponseBuffer(response * resp, char * buffer, int bufferSize);
-int addResponseHeader_item(response* resp, char * name , int nameSize, char * value, int valueSize);
-int addResponseJSON_item(response * resp, char * key, int keySize, char * value, int valueSize);
-
-int sendResponse(int s2, response * resp);
-
-int sendRequest(int s1, sockaddr_in sa1, request* req);
 
