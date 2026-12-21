@@ -6,8 +6,12 @@
 #include <string.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sys/poll.h>
+#include <chrono>
+#include <map>
 
 #include<exception>
+
 
 
 
@@ -64,9 +68,6 @@
 
 using namespace std;
 
-
-mutex mainApp_mutex;
-
 http_server * httpServer = NULL;
 
 sql_module * sqlModule = NULL;
@@ -75,82 +76,27 @@ bool mainApp_close = false;
 
 pthread_t mainApp_thread;
 
-
-void sendError_callback(int signal_num)
-{
-    printf("\033[22;0m");
-    printf("Send error exception...\n");
-    cout.flush();
-
-}
-
-void handle_signal_terminate(int signal_num) 
-{
-    printf("\033[22;32m");
-
-    printf("\n\nZatrzymanie programu 'Ctrl-C'\n\n\033[0m");
-
-    if (httpServer != NULL)
-    {
-        lock_guard<mutex> httpS_mut(httpServer->mutex_);
-        lock_guard<mutex> mainApp_mut(mainApp_mutex);
-
-       
-        //httpServer->is_init = false;
-        close(httpServer->s1);
-        httpServer->s1 = 0;
-
-        mainApp_close = true;
-
-
-        httpS_mut.~lock_guard();
-        mainApp_mut.~lock_guard();
-
-        httpServer->claerThreads();
-
-        sqlModule->disconnect();
-
-        delete(sqlModule);
-
-        delete(httpServer);
-
-        printf("\033[22;31m");
-        printf("\n\nlinux_http_server został zatrzymany............\n\n\033[0m");
-
-        exit(0);
-    }
-
-}
-
+condition_variable time_cv;
 
 int main(int argc, char* argv[])
 {
     fstream pl;
     dataConnections dataConnect;
+    int retCode = -1;
+
+    //std::map<std::string, std::string> datConnections_map;            // is used when config file is created in standard editor
+    //char * dataConnections_fields[]{ (char*)"port"};
+    
     int argIndex = 1, init_args_count = 2, run_args_count = 2;
     int dataConnect_argIndex = -1;
 
+
     char dataEnv[50];
 
-    struct sigaction sigIntHandler;
-    struct sigaction sigActionPipe;
 
     memset(&dataConnect, 0, sizeof(dataConnections));
-    memset(&sigIntHandler, 0, sizeof(sigIntHandler));
-    memset(&sigActionPipe, 0, sizeof(sigIntHandler));
 
     memset(dataEnv, 0, 50);
-
-    sigIntHandler.sa_handler = handle_signal_terminate;
-    sigemptyset(&sigIntHandler.sa_mask);
-    sigIntHandler.sa_flags = 0;
-
-    sigActionPipe.sa_handler = &sendError_callback;
-    sigemptyset(&sigActionPipe.sa_mask);
-    sigActionPipe.sa_flags = 0;
-
-    sigaction(SIGINT, &sigIntHandler, NULL);
-    sigaction(SIGPIPE, &sigActionPipe, NULL);
 
     printf("\033[22;31m");
 
@@ -265,12 +211,49 @@ int main(int argc, char* argv[])
             return -2;
         }
 
+        /*---------------  Commited block code below is used to read configuration from file created in standard editor ------------------*/
+
+        //char value[50];
+        //int i = 0;
+
+        //int dataConnections_items = sizeof(dataConnections_fields) / sizeof(char*);
+
+        //while(!pl.eof())
+        //{
+        //    memset(value, 0, 50);
+        //    pl.getline(value, 50);
+        //    if(i < dataConnections_items && strcmp(value, "") != 0)
+        //        datConnections_map[dataConnections_fields[i]] = value;
+        //    i++;
+        //}
+
+        //dataConnect.port = atoi(datConnections_map["port"].c_str());
+
+
+        /*---------------  Commited block code above is used to read configuration from file created in standard editor ------------------*/
+
+        pl.seekg(0, ios_base::beg);
 
         pl.read((char*)&dataConnect, sizeof(dataConnections));
+      
+        if (pl.gcount() != sizeof(dataConnections))
+        {
+            pl.close();
+
+            printf("\nPlik danych jest uszkodzony lub nieprawidłowy zapis.\n\n");
+
+            printf("\033[22;31m");
+            printf("\n\nlinux_http_server został zatrzymany............\n\n\033[0m");
+
+            return -2;
+        }
+
         pl.close();
 
 
         httpServer = new http_server();
+
+        /*---------------  Commited block code below is used to initialize sql module for database ------------------*/
 
         //sqlModule = new sql_module(dataConnect.workin7_dataBase_host, dataConnect.workin7_dataBase_name, dataConnect.workin7_dataBase_user, dataConnect.workin7_dataBase_password, dataConnect.workin7_dataBase_port);
 
@@ -290,43 +273,30 @@ int main(int argc, char* argv[])
         //    return 1;
         //}
 
+        /*---------------  Commited block code above is used to initialize sql module for database ------------------*/
+
         routerFunc_setDataPointers(&dataConnect, httpServer, sqlModule);
 
-        httpServer->mainApp_thread = &mainApp_thread; 
+        retCode = httpServer->init_server(dataConnect.port);
 
-        httpServer->init_server(dataConnect.port);
-
-        pthread_create(&mainApp_thread, NULL, mainApp_commands, (void*)httpServer);
-
-
-        while (1)
+        if (retCode == 0)
         {
+            mainApp_commands(true);  //true -  console command enable | fasle - only Ctrl-C
 
-            sleep(5);        
-
-            mainApp_mutex.lock();
-
-            if (mainApp_close == true)
-            {
-                printf("\n\n");
-
-                if (mainApp_thread != 0)
-                {
-                    pthread_cancel(mainApp_thread);
-                    pthread_kill(mainApp_thread, 1);
-                    mainApp_thread = 0;
-                }
-                mainApp_mutex.unlock();
-
-                break;
-            }
-
-            mainApp_mutex.unlock();
+            httpServer->clearThreads(false);
         }
+        else if (retCode == 1)
+            printf("\nNie można utworzyć socket dla nasłuchiwania\n\n");
+        else if(retCode == 2)
+            printf("\nNie można nawiązać połączenia na podanym porcie. Port jest prawdopodobnie zajęty\n\n");
+        else if (retCode == 3)
+            printf("\nNie można utworzyć puli wątków.\n\n");
+        else if (retCode == 4)
+            printf("\nNie można utworzyć wątku nasłuchującego.\n\n");
+        
 
     }
 
-    httpServer->claerThreads();
 
     //sqlModule->disconnect();
 
@@ -336,87 +306,61 @@ int main(int argc, char* argv[])
 
 
     printf("\033[22;31m");
-    printf("\n\nlinux_http_server został zatrzymany............\n\n\033[0m");
+    printf("linux_http_server został zatrzymany............\n\n\033[0m");
+
+    cout.flush();
  
-    return 0;
+    return retCode;
 }
 
 
-void * mainApp_commands( void * args)
+void * mainApp_commands( bool console_mode_enable)
 {
     char komenda[250];
+    int timeout = 1000;  //ms
+    int ret = 0;
+
+    struct pollfd fd[2] = { { httpServer->signalFd, POLLIN, 0} , {fileno(stdin), POLLIN, 0 } };
 
     sleep(2);
 
+    printf("\033[22;0m");
+
+    if(console_mode_enable)
+        printf("Zamykanie programu :\nclose lub Ctrl-c\nPodaj komende : ");
+    else
+        printf("\nCtrl-C - zamyka program");
+
+    cout.flush();
+
     while(1)
     {
-        memset(komenda, 0, 250);
 
-        printf("\033[22;0m");
+       ret = 0;
 
-        printf("Poprawne komendy :\nclose - zamyka program\nPodaj komende : \0");
+        ret = poll(fd, !console_mode_enable ? 1 : 2, timeout);
 
-        try 
+        if (ret > 0)
         {
-            int ret = scanf("%s", &komenda[0]);
+            if (fd[0].revents & POLLIN)
+                return NULL;
+            else if (console_mode_enable && fd[1].revents & POLLIN)
+            {
+                memset(komenda, 0, 250);
+                cin.getline(komenda, 250);
 
-            if (!ret)
-                throw("error");
-        }
-        catch(char * error)
-        {
-            lock_guard<mutex> httpS_mut(httpServer->mutex_);
-            lock_guard<mutex> mainApp_mut(mainApp_mutex);
+                if (strcmp(komenda, "close") == 0)
+                    return nullptr;
+                else
+                {
+                    printf("\033[22;0m");
 
-            /*mainApp_mutex.lock();
-            httpServer->mutex_.lock();*/
-
-            //httpServer->is_init = false;
-
-            close(httpServer->s1);
-
-           /* httpServer->mutex_.unlock();*/
-
-            httpS_mut.~lock_guard();
-
-            mainApp_close = true;
-
-           /* mainApp_mutex.unlock();*/
-
-            mainApp_mut.~lock_guard();
-
-            return NULL;
-
-        }
-
-        if (strcmp(komenda, "close") == 0)
-        {
-            lock_guard<mutex> httpS_mut(httpServer->mutex_);
-            lock_guard<mutex> mainApp_mut(mainApp_mutex);
-            
-            /*httpServer->mutex_.lock();
-            mainApp_mutex.lock();*/
-          
-            //httpServer->is_init = false;
-
-            close(httpServer->s1);
-            httpServer->s1 = 0;
-
-            pthread_detach(mainApp_thread);
-
-            mainApp_thread = 0;
-
-            mainApp_close = true;
-
-           /* httpServer->mutex_.unlock();
-            mainApp_mutex.unlock();*/
-
-            httpS_mut.~lock_guard();
-            mainApp_mut.~lock_guard();
-
-            return NULL;
-        }
+                    printf("Poprawne komendy :\nclose - zamyka program\nPodaj komende : ");
+                    cout.flush();
+                }
+            }
         
+        }
     }
     return NULL;
 }

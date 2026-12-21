@@ -78,3 +78,42 @@ int getContentLengthHeaderValue(char * buff, int startPos, int buff_len)
     return atoi(contentLength_buff);
 
 }
+
+int ito_a(int value, char * buff, int maxBuffer_size)
+{
+    int pos = 0;
+    int currVal = value;
+    int rest = 0;
+   
+    if (value < 0 || buff == NULL || maxBuffer_size <= 0)
+        return -1;
+
+    char * currBuff = (char*)calloc(1, maxBuffer_size);
+    
+    do
+    {
+        rest = currVal % 10;
+        currVal = currVal / 10;
+
+        if (pos + 1 > maxBuffer_size)
+        {
+            free(currBuff);
+            return -2;
+        }
+        
+        currBuff[pos] = (char)('0' + rest);
+
+        pos++;
+
+    } while (currVal > 0);
+
+    int len = (int)strlen(currBuff);
+
+    for (int i = 1; i <= len; i++)
+        buff[i-1] = currBuff[len - i];
+
+    free(currBuff);
+
+    return len;
+
+}

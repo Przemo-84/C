@@ -3,6 +3,6 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <RemoteDebuggerCommandArguments>--dataEnv .dataEnv</RemoteDebuggerCommandArguments>
     <DebuggerFlavor>LinuxDebugger</DebuggerFlavor>
-    <RemoteDebuggerCommandArgumentsHistory>--dataEnv .dataEnv|</RemoteDebuggerCommandArgumentsHistory>
+    <RemoteDebuggerCommandArgumentsHistory>--dataEnv .dataEnvv|--initDataEnv .dataEnvv 56580|--initDataEnv .dataEnv 56580|--dataEnv .data_env|--dataEnv .dataEnv|</RemoteDebuggerCommandArgumentsHistory>
   </PropertyGroup>
 </Project>

@@ -1,16 +1,14 @@
 # linux_http_server
 
-Podstawowy serwer HTTP dla systemu Linux, napisany w C++. Projekt był testowany na Ubuntu uruchomionym na VPS oraz w VMware i posłużył jako baza do budowy większej platformy.
+Serwer HTTP dla systemu Linux napisany w C++20. Projekt powstał jako baza większej platformy. Domyślnie działa bez bazy danych.
 
 ## Funkcje
 
-- serwer HTTP działający na gniazdach TCP;
-- parsowanie żądań HTTP i budowanie odpowiedzi;
-- routing żądań do funkcji obsługi;
-- własny moduł parsowania i generowania JSON;
-- przykładowy moduł SQL korzystający z ODBC i własnej puli połączeń.
-
-W przesłanej wersji moduł SQL nie jest podłączony do głównego programu. Opis tego stanu i przykład konfiguracji SQL znajdują się w sekcji [Obsługa bazy danych](#obsługa-bazy-danych).
+- Serwer TCP z kolejką połączeń i pulą wątków roboczych.
+- Odbiór żądań i wysyłanie odpowiedzi z użyciem `poll()` i osobnymi limitami czasu.
+- Routing żądań HTTP do funkcji obsługi.
+- Własny moduł parsowania i serializacji JSON z obsługą zagnieżdżonych obiektów i tablic.
+- Opcjonalny [moduł SQL](#obsługa-bazy-danych) z pulą połączeń ODBC.
 
 ## Struktura projektu
 
@@ -20,7 +18,7 @@ W przesłanej wersji moduł SQL nie jest podłączony do głównego programu. Op
 | `headers/mainApp.h` | Deklaracje funkcji głównego modułu. |
 | `httpServer/` | Serwer TCP/HTTP, parsowanie żądań i odpowiedzi oraz routing. |
 | `jsonConvert/` | Funkcje parsowania i serializacji JSON. |
-| `initDataEnv/` | Struktura `dataConnections` i zapis/odczyt pliku konfiguracyjnego. |
+| `initDataEnv/` | Struktura `dataConnections` i zapis binarnego pliku konfiguracyjnego. |
 | `sql_module/` | Moduł ODBC z pulą połączeń i przykładową funkcją korzystającą z puli. |
 | `linux_http_server.sln` | Rozwiązanie Visual Studio. |
 | `linux_http_server_.vcxproj` | Projekt C++ dla zdalnego systemu Linux. |
@@ -41,7 +39,7 @@ Najpierw upewnij się, że na Ubuntu działa serwer SSH. W razie potrzeby zainst
 
 ```bash
 sudo apt update
-sudo apt install openssh-server
+sudo apt install openssh-server build-essential unixodbc-dev
 sudo systemctl enable --now ssh
 ```
 
@@ -60,7 +58,7 @@ W projekcie otwórz **Właściwości projektu > Ogólne** i ustaw **Zdalny katal
 
 Nie dopisuj tam nazwy projektu. Visual Studio tworzy podkatalog zgodny z nazwą projektu, w tym przypadku `linux_http_server`.
 
-W przesłanej konfiguracji Visual Studio Debug x64 używa argumentów:
+Aby uruchamiać serwer z Visual Studio, ustaw w konfiguracji Debug x64 poniższe argumenty po utworzeniu pliku konfiguracyjnego.
 
 ```text
 --dataEnv .dataEnv
@@ -68,81 +66,96 @@ W przesłanej konfiguracji Visual Studio Debug x64 używa argumentów:
 
 Można je zmienić w **Właściwości projektu > Debugowanie > Argumenty programu**. Do kompilacji wybierz konfigurację `Debug|x64` i użyj polecenia **Build Solution/Kompiluj rozwiązanie**.
 
-## Konfiguracja puli wątków
+## Uruchamianie serwera
 
-Wszystkie wartości zmienisz w pliku [`httpServer/httpServer.h`](httpServer/httpServer.h).
+Adres nasłuchiwania ustawia się w [httpServer.cpp](httpServer/httpServer.cpp) w wywołaniu `inet_addr()`. Dla dostępu lokalnego i Nginx na tej samej maszynie ustaw przed kompilacją `127.0.0.1`. Port jest odczytywany z pliku wskazanego przez `--dataEnv`.
 
-| Stała | Wartość domyślna | Znaczenie |
-|---|---:|---|
-| `THREAD_POOL_COUNT` | 10 | Liczba wątków roboczych tworzonych przy starcie serwera. |
-| `MAX_ACCEPT_SOCKETS_COUNT` | 100 | Maksymalna liczba zaakceptowanych gniazd oczekujących w kolejce. Gniazda już obsługiwane przez workery są liczone osobno. |
-| `MAX_REEAD_SOCKET_TIMEOUT` | `6000000` µs (6 s) | Maksymalny czas na odczyt całego żądania HTTP, liczony od chwili pobrania gniazda z kolejki przez wątek roboczy. |
+Wybierz jeden z dwóch formatów konfiguracji. Sposób odczytu określa kod w [mainApp.cpp](mainApp.cpp). Nazwa pliku jest dowolna, a ścieżki względne są liczone od katalogu roboczego programu.
 
-Po zmianie wartości przebuduj projekt i uruchom ponownie serwer.
+### Plik binarny generowany przez program (domyślnie)
 
-## Uruchomienie bez bazy danych
-
-Program ma dwa sposoby uruchamiania. Najpierw utwórz plik konfiguracyjny, a potem uruchom serwer, wskazując ten plik.
-
-### 1. Utworzenie pliku konfiguracji
-
-Na maszynie Linux przejdź do katalogu z plikiem wykonywalnym:
+Na maszynie z Linuksem przejdź do katalogu z plikiem wykonywalnym i utwórz konfigurację dla wybranego portu.
 
 ```bash
 cd /sciezka/do/linux_http_server/bin/x64/Debug
 ./mainApp.out --initDataEnv .dataEnv 56580
 ```
 
-Argumenty oznaczają:
+Opcja `--initDataEnv` tworzy lub nadpisuje plik binarny ze strukturą `dataConnections`, która zawiera tylko port HTTP. Po zapisaniu pliku program kończy działanie.
 
-1. `--initDataEnv` — utworzenie pliku konfiguracji;
-2. `.dataEnv` — nazwa pliku, którą później podasz przy uruchomieniu. Możesz wybrać ją samodzielnie, ale musi być podana po `--dataEnv`.
-3. `56580` — port nasłuchiwania. Wybierz wolny port; `56580` jest przykładową wartością.
-
-Program zapisuje plik binarny i kończy działanie. W tej wersji struktura zapisywana do pliku zawiera wyłącznie numer portu. Nie jest to tekstowy plik `.env` i nie zapisuje on danych logowania do bazy.
-
-### 2. Uruchomienie serwera
-
-Uruchom serwer z tego samego katalogu, aby względna ścieżka `.dataEnv` wskazywała utworzony plik:
+Uruchom serwer z tego samego katalogu. Przy kolejnych uruchomieniach wystarczy samo polecenie poniżej.
 
 ```bash
 ./mainApp.out --dataEnv .dataEnv
 ```
 
-W Visual Studio ustaw argumenty programu na:
+W Visual Studio na pierwsze uruchomienie ustaw argumenty `--initDataEnv .dataEnv 56580`, a następnie zmień je na `--dataEnv .dataEnv`. W obu przypadkach użyj tego samego katalogu roboczego lub podaj pełną ścieżkę do pliku na Linuksie.
 
-```text
---dataEnv .dataEnv
+### Plik tekstowy utworzony ręcznie
+
+Odczyt tekstowy jest zakomentowany w [mainApp.cpp](mainApp.cpp). Aby korzystać z pliku utworzonego w edytorze, wybierz ten wariant przed kompilacją.
+
+1. Na początku `main()` odkomentuj deklaracje `datConnections_map` i `dataConnections_fields`.
+2. W sekcji odczytu konfiguracji odkomentuj cały blok od `char value[50];` do `dataConnect.port = atoi(datConnections_map["port"].c_str());` włącznie.
+3. Zakomentuj odczyt binarny od `pl.seekg(0, ios_base::beg);` do końca bloku `if (pl.gcount() != sizeof(dataConnections))`, w tym wywołanie `pl.read(...)`. Pozostaw wspólne otwarcie pliku i końcowe `pl.close();`.
+4. Przebuduj projekt.
+
+W katalogu z programem utwórz plik tekstowy, np. w edytorze nano.
+
+```bash
+nano .data_env
 ```
 
-Aby utworzyć lub odtworzyć plik z poziomu Visual Studio, tymczasowo ustaw:
+W pierwszym wierszu wpisz sam numer portu, bez cudzysłowów i bez prefiksu `port=`.
 
 ```text
---initDataEnv .dataEnv 56580
+56580
 ```
 
-Uruchom program raz, sprawdź komunikat o zapisaniu danych, a potem przywróć argument `--dataEnv .dataEnv`.
+Zapisz plik klawiszami **Ctrl+O**, potwierdź **Enter** i zamknij edytor klawiszami **Ctrl+X**. Uruchom serwer poleceniem
 
-### Testowe endpointy
+```bash
+./mainApp.out --dataEnv .data_env
+```
 
-W aktualnym kodzie zdefiniowano trzy przykładowe endpointy:
+Do zmiany portu w tym wariancie wystarczy edycja pliku i ponowne uruchomienie serwera. Opcja `--initDataEnv` zapisuje format binarny, więc pomiń ją przy konfiguracji tekstowej.
+
+## Zatrzymywanie serwera
+
+Domyślnie `mainApp_commands(true)` w [mainApp.cpp](mainApp.cpp) włącza konsolę. Wpisz `close` i naciśnij **Enter** albo użyj **Ctrl+C**.
+
+Aby uruchamiać serwer bez obsługi poleceń z konsoli, zmień wywołanie na `mainApp_commands(false)` i przebuduj projekt. W obu trybach serwer odbiera przez `signalfd` sygnały `SIGINT` (**Ctrl+C**), `SIGTERM` i `SIGQUIT`.
+
+## Pula wątków i limity
+
+Wartości w [httpServer.h](httpServer/httpServer.h) obowiązują po przebudowaniu projektu.
+
+| Stała | Wartość | Znaczenie |
+|---|---:|---|
+| `THREAD_POOL_COUNT` | 10 | Liczba wątków roboczych. |
+| `MAX_ACCEPT_SOCKETS_COUNT` | 200 | Limit gniazd oczekujących w kolejce. Wartość `0` wyłącza limit. |
+| `MAX_READ_SOCKET_TIMEOUT` | 6000 ms | Czas na odczyt całego żądania od pobrania gniazda z kolejki. |
+| `MAX_SEND_SOCKET_TIMEOUT` | 6000 ms | Czas na wysłanie całej odpowiedzi. |
+| `MAX_REQ_RESP_BUFFER` | 15 000 B | Rozmiar bufora żądania lub odpowiedzi. |
+| `MAX_REQUEST_HEADERS` | 200 | Limit nagłówków żądania. |
+| `MAX_REQUEST_PARAMS` | 200 | Limit parametrów żądania. |
+
+## Endpointy HTTP
+
+Serwer obsługuje jedno żądanie na połączenie TCP (`Connection: close`).
 
 - `GET /` — zwraca prostą stronę HTML ze statusem serwera;
 - `GET /getJson` — zwraca przykładowy obiekt JSON.
 - `POST /` — przyjmuje obiekt JSON i zwraca jego zawartość jako JSON z kodem `200 OK`. Wymaga nagłówka `Content-Type: application/json` z dokładnie taką wartością, bez dodatkowych parametrów. Formatowanie odpowiedzi może różnić się od formatowania żądania.
 
-Aktualny kod wiąże gniazdo z adresem `127.0.0.1`, więc połączenia przychodzące z innych maszyn nie dotrą bezpośrednio do serwera. Przy wdrożeniu za reverse proxy może to być zamierzone; przy bezpośrednim dostępie z sieci trzeba odpowiednio zmienić adres wiązania.
+## Przykładowa konfiguracja Nginx
 
-### Przykładowa konfiguracja Nginx
-
-Serwer w tym projekcie nasłuchuje na `127.0.0.1`. Możesz pozostawić go dostępnym tylko lokalnie, a ruch z sieci przekazywać przez Nginx działający na tej samej maszynie. Wtedy z zewnątrz udostępniasz port Nginx (`56570` w przykładzie), a port aplikacji (`56580`) pozostaje lokalny.
-
-Przykładowa konfiguracja dla maszyny wirtualnej:
+W tym przykładzie aplikacja nasłuchuje lokalnie na `127.0.0.1:56580`. Nginx działa na tej samej maszynie i przekazuje do aplikacji żądania przychodzące na port `56570`. Dostosuj `server_name` do adresu maszyny lub nazwy domeny, a port w `proxy_pass` do portu z pliku konfiguracyjnego.
 
 ```nginx
 server {
     listen 56570;
-    server_name 192.168.221.128;
+    server_name api.example.com;
 
     location / {
         proxy_pass http://127.0.0.1:56580;
@@ -155,84 +168,27 @@ server {
 }
 ```
 
-W tym przykładzie `server_name` zawiera adres IP maszyny wirtualnej, na której działa Nginx. Na VPS możesz podać nazwę domenową, np. `api.serwer.pl`. Upewnij się, że port Nginx jest dostępny w regułach zapory.
-
-W konsoli programu dostępna jest komenda `close`, która zatrzymuje serwer.
-
 ## Obsługa bazy danych
 
-### Instalacja ODBC na Ubuntu
+Moduł `sql_module` jest opcjonalny. W [mainApp.cpp](mainApp.cpp) jego inicjalizacja i zamykanie są zakomentowane. Funkcja `initConnection()` tworzy pulę ośmiu połączeń. Metoda `exampleFunction()` pokazuje, jak pobrać połączenie z puli i zwrócić je po wykonaniu własnego zapytania.
 
-Na maszynie Linux zainstaluj unixODBC, pliki deweloperskie oraz sterownik PostgreSQL ODBC:
+### Konfiguracja ODBC na Ubuntu
 
-```bash
-sudo apt update
-sudo apt install unixodbc unixodbc-dev odbc-postgresql
-```
-
-Sprawdź, czy sterownik został zarejestrowany:
+Zainstaluj unixODBC i sterownik PostgreSQL, a następnie wyświetl listę zarejestrowanych sterowników.
 
 ```bash
+sudo apt install unixodbc unixodbc-dev odbc-postgresql odbcinst
 odbcinst -q -d
 ```
 
-Kod modułu SQL używa nazwy sterownika `PostgreSQL UNICODE`. Jeśli baza znajduje się na innym serwerze, upewnij się również, że host, port i reguły zapory pozwalają na połączenie z maszyny, na której działa aplikacja.
+Moduł używa sterownika `PostgreSQL UNICODE`. Konfiguracja `Debug|x64` zawiera już zależność `odbc`. W innych konfiguracjach ustaw ją w **Konsolidator > Dane wejściowe > Zależności bibliotek** (`odbc;%(LibraryDependencies)`).
 
-### Dodanie biblioteki ODBC w Visual Studio
+### Podłączenie modułu do aplikacji
 
-Właściwości projektu otwórz w konfiguracji, której używasz do budowania (w załączonym projekcie: `Debug|x64`). Przejdź do **Konsolidator > Dane wejściowe > Zależności bibliotek** i dodaj ODBC na początku listy:
-
-```text
-odbc;%(LibraryDependencies)
-```
-
-W angielskim interfejsie ta ścieżka to **Linker > Input > Library Dependencies**. Ustawienie jest potrzebne, aby konsolidator dołączył bibliotekę unixODBC do programu.
-
-### Zalecany sposób przekazania danych do `sql_module`
-
-Sposób przechowywania konfiguracji zależy od programisty. Dla tego projektu zalecanym wariantem jest rozszerzenie istniejącego pliku konfiguracyjnego tak, aby `dataConnections` zawierało zarówno port HTTP, jak i dane połączenia z bazą. Wtedy `mainApp.cpp` może odczytać jedną strukturę i przekazać jej pola bezpośrednio do konstruktora `sql_module`.
-
-Aby to wdrożyć:
-
-1. Dodaj do `dataConnections` w `initDataEnv.h` pola na host bazy, nazwę bazy, użytkownika, hasło i port bazy.
-2. Rozszerz deklarację i definicję `initDataEnv(...)`, aby przyjmowała i zapisywała te wartości razem z portem HTTP.
-3. W `mainApp.cpp` zaktualizuj gałąź obsługującą `--initDataEnv`: tekst pomocy, sprawdzanie `argc`, indeksy argumentów, wywołanie `initDataEnv(...)` oraz `init_args_count` tak, aby uwzględniały wszystkie nowe wartości. Zwykłe uruchomienie `--dataEnv [plik]` może pozostać bez zmian.
-4. Zaktualizuj odczyt pliku w trybie `--dataEnv`, a po zmianie układu binarnej struktury utwórz plik konfiguracyjny ponownie.
-5. Odkomentuj w `mainApp.cpp` utworzenie `sql_module`, wywołanie `initConnection()` i obsługę kodu zwrotnego.
-
-Konstruktor przyjmuje kolejno host, nazwę bazy, użytkownika, hasło i port bazy. Przykładowe wywołanie; nazwy pól muszą odpowiadać tym, które dodasz do struktury `dataConnections`:
-
-```cpp
-sqlModule = new sql_module(
-    dataConnect.dataBase_host,
-    dataConnect.dataBase_name,
-    dataConnect.dataBase_user,
-    dataConnect.dataBase_password,
-    dataConnect.dataBase_port
-);
-retCode = sqlModule->initConnection();
-printRetCodeMessage(retCode);
-```
-
-W obecnej paczce te pola nie są jeszcze zadeklarowane w `dataConnections`, więc sam blok inicjalizacji nie skompiluje się po odkomentowaniu bez opisanych zmian. Nie umieszczaj prawdziwego hasła w repozytorium. Jeśli nowe wartości będą podawane jako argumenty programu, hasło może być widoczne w historii poleceń lub na liście procesów; bezpieczniej pobrać je w trybie inicjalizacji z chronionego źródła niż przekazywać jawnie przez `argv`.
-
-### Stan modułu w przesłanej wersji
-
-Moduł `sql_module` używa ODBC i sterownika PostgreSQL o nazwie `PostgreSQL UNICODE`. Konstruktor przyjmuje host, nazwę bazy, użytkownika, hasło oraz port. Funkcja `initConnection()` próbuje utworzyć pulę ośmiu połączeń.
-
-W `sql_module::exampleFunction()` widać pobranie połączenia z kolejki i zwrócenie go do puli. W miejscu wykonania zapytania znajduje się komentarz zastępczy — w przesłanym pliku nie ma jeszcze konkretnego zapytania SQL. Funkcja jest szkieletem, który programista może wykorzystać jako wzorzec przy implementacji własnych funkcji obsługujących zapytania.
-
-W `mainApp.cpp` utworzenie obiektu `sql_module`, wywołanie `initConnection()` i jego zamknięcie są zakomentowane. W tej paczce serwer uruchamia się więc bez aktywnego połączenia z bazą.
-
-Dodatkowo obecna struktura `dataConnections` przechowuje tylko port. Funkcja `--initDataEnv` nie zapisuje hosta bazy ani danych logowania. Dlatego opisany wyżej plik `.dataEnv` nie konfiguruje jeszcze SQL w tej wersji projektu.
-
-## Zatrzymanie
-
-W konsoli programu wpisz:
-
-```text
-close
-```
+1. Przygotuj dane dla konstruktora `sql_module` w kolejności host, nazwa bazy, użytkownik, hasło i port bazy. Hasło pobieraj z chronionego źródła poza repozytorium i argumentami programu.
+2. Jeśli chcesz przechowywać dodatkowe ustawienia w pliku konfiguracji, rozszerz strukturę `dataConnections` w [initDataEnv.h](initDataEnv/initDataEnv.h) i odpowiednio dostosuj odczyt. W wariancie binarnym dostosuj też `initDataEnv(...)` oraz obsługę `--initDataEnv` i wygeneruj plik ponownie.
+3. W `mainApp.cpp` odkomentuj tworzenie obiektu `sql_module` i wywołanie `initConnection()` wraz z obsługą wyniku. Dopasuj argumenty konstruktora do wybranego źródła konfiguracji.
+4. Odkomentuj zamykanie połączeń i usuwanie obiektu modułu po zakończeniu pracy wątków serwera. Przebuduj projekt.
 
 ## Dokumentacja Visual Studio
 

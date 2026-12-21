@@ -8,10 +8,10 @@ using namespace std::chrono;
 
 sql_module::sql_module(char* server_ip_, char* dataBase_, char* user_, char* password_, int port_)
 {
-	strcpy(server_ip, server_ip_);
-	strcpy(dataBase, dataBase_);
-	strcpy(user, user_);
-	strcpy(password, password_);
+	strncpy(server_ip, server_ip_, sizeof(server_ip));
+	strncpy(dataBase, dataBase_, sizeof(dataBase));
+	strncpy(user, user_, sizeof(user));
+	strncpy(password, password_, sizeof(password));
 	port = port_;
 
 }
@@ -120,7 +120,7 @@ int sql_module::exampleFunction()
 	unique_lock<mutex> ul(poolMutex);
 
 	while (connectionPool.empty())
-		cv.wait(ul);
+		cv.wait_for(ul,chrono::microseconds(25000));
 
 	SQLHDBC hdbc_ = connectionPool.front();
 	connectionPool.pop();

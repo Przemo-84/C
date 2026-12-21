@@ -42,9 +42,9 @@ int routerFunc_setDataPointers(dataConnections * dataC, http_server * server, sq
 
 rooting_callback_status send_serverStatus(int s2, sockaddr_in sa2, request * req, pthread_t currentThread);
 
-rooting_callback_status send_json(int s2, sockaddr_in sa2, request* req);
+rooting_callback_status send_json(int s2, sockaddr_in sa2, request* req, pthread_t currentThread);
 
-rooting_callback_status get_json(int s2, sockaddr_in sa2, request* req);
+rooting_callback_status get_json(int s2, sockaddr_in sa2, request* req, pthread_t currentThread);
 
 
 // Method POST

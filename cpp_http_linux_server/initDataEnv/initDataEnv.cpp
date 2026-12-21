@@ -16,6 +16,8 @@ int initDataEnv(char * fileName, char * listenPort)
 	dataConnections dataConnect;
 	fstream pl;
 
+	string chmod_command("chmod go-rwx ");
+
 	printf("initDataEnv wykonano.........\n");
 
 	memset(&dataConnect, 0, sizeof(dataConnections));
@@ -26,9 +28,14 @@ int initDataEnv(char * fileName, char * listenPort)
 
 	if (!pl.fail())
 	{
+		
 		pl.write((char*)&dataConnect, sizeof(dataConnections));
 		pl.close();
 		printf("Dane zostały zapisane do pliku  ' %s '",fileName);
+
+		chmod_command.append(fileName);
+
+		system(chmod_command.c_str());
 	}
 	else 
 		printf("Nie można utworzyć pliku z konfiguracja");
