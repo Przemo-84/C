@@ -8,6 +8,8 @@
 #include <atomic>
 #include "../headers/mainApp.h"
 
+#define _CRTDBG_MAP_ALLOC
+
 #ifndef HELP_FUNCS
 
     #include "../helpFunc/helpFuncs.h"
@@ -75,7 +77,7 @@ http_server::~http_server()
 
 }
 
-int http_server::init_server(int port)
+int http_server::init_server(int port, const char * address)
 {
     pthread_t pt;
     is_init.store(true, std::memory_order_relaxed);
@@ -123,7 +125,7 @@ int http_server::init_server(int port)
 
     sa1.sin_family = AF_INET;
     sa1.sin_port = htons((uint16_t)port);
-    sa1.sin_addr.s_addr = inet_addr("127.0.0.1");
+    sa1.sin_addr.s_addr = inet_addr(address);
    /* sa1.sin_addr.s_addr = htonl(INADDR_ANY);*/
 
     if (bind(s1, (sockaddr*)&sa1, sizeof(sa1)) != 0)
@@ -166,7 +168,7 @@ int http_server::init_server(int port)
     {
         listen_thread = new thread(http_server::listenSocket, this, s1, signalFd);
     }
-    catch (std::system_error error)
+    catch (std::error_condition error)
     {
         close(s1);
         s1 = -1;
@@ -256,10 +258,7 @@ int http_server::listenSocket(http_server * httpServer, int s1_, int sfd)
                
                     processReqMutex.unlock();
                     httpServer->cv_threads.notify_one();
-                  
-
-                    
-
+                
                 }
                  
             }
@@ -282,7 +281,7 @@ void * http_server::processRequest(void * args)
     int ret = 0;
     char* host = NULL;
     int recvLen = 0;
-    char buffer[MAX_REQ_RESP_BUFFER];
+    char buffer[MAX_REQ_BUFFER];
 
     string contenLength_str("content-length");
 
@@ -382,7 +381,7 @@ void * http_server::processRequest(void * args)
                 break;
             }
 
-            if (recvLen + rT.sr.recvLen >= MAX_REQ_RESP_BUFFER)
+            if (recvLen + rT.sr.recvLen >= MAX_REQ_BUFFER)
             {
                 reqStatus = 3;
                 break;
@@ -396,8 +395,7 @@ void * http_server::processRequest(void * args)
 
             if (search_pointer > 0)
             {
-
-                ULONG endBufferPointer = (ULONG)&rT.sr.buffer[strlen(rT.sr.buffer) - 1];
+                ULONG endBufferPointer = (ULONG)&rT.sr.buffer[rT.sr.recvLen - 1];
 
                 int currentdHeaders_index = (int) (endBufferPointer - search_pointer);
 
@@ -405,20 +403,58 @@ void * http_server::processRequest(void * args)
 
                 string buffer_str(rT.sr.buffer, bodyBufferIndex - 4);
 
-                int contentLength_index = caseInsensitiveSubstringSearch(buffer_str, contenLength_str);
+                unsigned int contentLength_str_size = 10;
+                char * contentLength_str = (char*) calloc(sizeof(char), (size_t)(contentLength_str_size + 1));
 
-                int contentLength = 0;
+                int retCode = getHeaderValue((char*)buffer_str.c_str(), (int) buffer_str.length(), (char*)"content-length\0", contentLength_str, &contentLength_str_size);
 
+                bool isHeader = false;
 
-                if (contentLength_index > 0)
+                if (retCode == -1)
                 {
-                    contentLength = getContentLengthHeaderValue(rT.sr.buffer, contentLength_index + 14, rT.sr.recvLen);
+                    free(contentLength_str);
+                    contentLength_str = (char*)calloc(sizeof(char), contentLength_str_size + 1);
+                    retCode = getHeaderValue((char*)buffer_str.c_str(), (int)buffer_str.length(), (char*)"content-length\0", contentLength_str, &contentLength_str_size);
+                }
 
-                    if (contentLength < 0)
+                if (retCode > 0)
+                {
+                    isHeader = true;
+
+                    constexpr size_t CONTENT_LENGTH_PREFIX_SIZE = sizeof("content-length:") - 1;
+
+                    char * buff_ex = (char*) buffer_str.c_str();
+
+                    retCode = getHeaderValue(&buff_ex[retCode + contentLength_str_size + CONTENT_LENGTH_PREFIX_SIZE], ((int)buffer_str.length() - (retCode + (int)contentLength_str_size + (int) CONTENT_LENGTH_PREFIX_SIZE)), (char*)"content-length\0", contentLength_str, & contentLength_str_size);
+                    
+                    if (retCode > 0 || retCode == -1)
                     {
+                        free(contentLength_str);
                         reqStatus = 2;
                         break;
                     }
+                }
+
+                if (isHeader)
+                {
+                    char * last;
+
+                    errno = 0;
+
+
+                    long contentLength = strtol(contentLength_str, &last, 10);
+
+                    if (errno == ERANGE || contentLength > INT_MAX || contentLength < INT_MIN)
+                        reqStatus = 3;
+                    else if (last == contentLength_str)
+                        reqStatus = 2;
+                    else if (*last != '\0')
+                        reqStatus = 2;
+
+                    free(contentLength_str);
+
+                    if (reqStatus == 2 || reqStatus == 3)
+                        break;
 
                     int bodyLength = rT.sr.recvLen - bodyBufferIndex;
 
@@ -427,10 +463,22 @@ void * http_server::processRequest(void * args)
                         reqStatus = 0;
                         break;
                     }
+                    else if (contentLength < bodyLength)
+                    {
+                        reqStatus = 2;
+                        break;
+                    }
+                    else if (contentLength > MAX_REQ_BUFFER - bodyBufferIndex - 1)
+                    {
+                        reqStatus = 3;
+                        break;
+                    }
                 }
                 else
                 {
-                    if (search_pointer + 3 != ((ULONG)rT.sr.buffer) + strlen(rT.sr.buffer) - 1)
+                    free(contentLength_str);
+
+                    if (search_pointer + 3 != ((ULONG)rT.sr.buffer) + rT.sr.recvLen - 1)
                     {
                         reqStatus = 2;
                         break;
@@ -811,7 +859,7 @@ int http_server::requestParse(char * buffer, int bufferLen, request * req)
 
                         if ((buffer[pos] >= 65 && buffer[pos] <= 90) || (buffer[pos] >= 97 && buffer[pos] <= 122))
                         {
-                            if (i >= MAX_HEADER_KEY_SIZE - 1)
+                            if (i >= MAX_HEADER_KEY_SIZE - 2)
                                 return 21;
 
                             req->headers[headersCount].header_key[i+1] = buffer[pos];
@@ -1529,7 +1577,7 @@ int http_server::addreq_respHeader_item(req_resp * resp, char* name, int nameSiz
 
 int http_server::send_req_resp(int s2, req_resp * reqResp)
 {
-    char buffer[MAX_REQ_RESP_BUFFER];
+    char buffer[MAX_RESP_BUFFER];
     req_resp_header  rs;
     int bufferSize = 0;
     int len = 0;
@@ -1542,7 +1590,7 @@ int http_server::send_req_resp(int s2, req_resp * reqResp)
 
     memset(fds, 0, sizeof(fds));
         
-    memset(buffer, 0, MAX_REQ_RESP_BUFFER);
+    memset(buffer, 0, MAX_RESP_BUFFER);
 
     char status_str[4]="";
 
@@ -1554,7 +1602,7 @@ int http_server::send_req_resp(int s2, req_resp * reqResp)
        
         bufferSize = methodLen + pathLen + (int)strlen(reqResp->protocol) + 4;
 
-        if (bufferSize >= MAX_REQ_RESP_BUFFER)
+        if (bufferSize >= MAX_RESP_BUFFER)
             return -2;
 
         if (reqResp->params != NULL && reqResp->requestParams_count > 0)
@@ -1565,7 +1613,7 @@ int http_server::send_req_resp(int s2, req_resp * reqResp)
             {
                 bufferSize += (int)strlen(reqResp->params[i].param_name) + (int)strlen(reqResp->params[i].param_value)+2;
 
-                if (bufferSize >= MAX_REQ_RESP_BUFFER)
+                if (bufferSize >= MAX_RESP_BUFFER)
                     return -2;
 
                 pos += sprintf(&buffer[pos], "%c%s=%s",i == 0 ? '?' : '&', reqResp->params[i].param_name, reqResp->params[i].param_value);
@@ -1590,7 +1638,7 @@ int http_server::send_req_resp(int s2, req_resp * reqResp)
 
         bufferSize += (int)strlen(reqResp->protocol) + (int)strlen(reqResp->message) + 4;
 
-        if (bufferSize >= MAX_REQ_RESP_BUFFER)
+        if (bufferSize >= MAX_RESP_BUFFER)
             return -2;
 
         sprintf(buffer, "%s %d %s\r\n", reqResp->protocol, reqResp->status, reqResp->message);
@@ -1607,7 +1655,7 @@ int http_server::send_req_resp(int s2, req_resp * reqResp)
 
        bufferSize += (int)strlen(rs.header_key) + (int)strlen(rs.header_value) + 4;
 
-       if (bufferSize >= MAX_REQ_RESP_BUFFER)
+       if (bufferSize >= MAX_RESP_BUFFER)
            return -2;
 
         sprintf((char*)&buffer[pos], "%s: %s\r\n", rs.header_key, rs.header_value);
@@ -1632,7 +1680,7 @@ int http_server::send_req_resp(int s2, req_resp * reqResp)
 
         bufferSize += reqResp->bodyBuffer_size;
 
-        if (bufferSize >= MAX_REQ_RESP_BUFFER)
+        if (bufferSize >= MAX_RESP_BUFFER)
             return -2;
 
         sprintf((char*)&buffer[pos], "%s: %s\r\n", "Content-Type", mimeTypes[reqResp->contentType]);
@@ -1646,7 +1694,7 @@ int http_server::send_req_resp(int s2, req_resp * reqResp)
     }
     else
     {
-        if (pos > MAX_REQ_RESP_BUFFER - 2)
+        if (pos > MAX_RESP_BUFFER - 2)
             return -2;
 
         memcpy(&buffer[pos], "\r\n", 2);

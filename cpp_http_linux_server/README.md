@@ -68,7 +68,7 @@ Można je zmienić w **Właściwości projektu > Debugowanie > Argumenty program
 
 ## Uruchamianie serwera
 
-Adres nasłuchiwania ustawia się w [httpServer.cpp](httpServer/httpServer.cpp) w wywołaniu `inet_addr()`. Dla dostępu lokalnego i Nginx na tej samej maszynie ustaw przed kompilacją `127.0.0.1`. Port jest odczytywany z pliku wskazanego przez `--dataEnv`.
+W [mainApp.cpp](mainApp.cpp) funkcja `main()` przekazuje adres IPv4 jako drugi argument wywołania `httpServer->init_server(dataConnect.port, "127.0.0.1")`. Adres `127.0.0.1` umożliwia dostęp tylko z tej samej maszyny, również przez lokalny Nginx. Aby nasłuchiwać na innym interfejsie, wpisz jego adres IPv4 w drugim argumencie i przebuduj projekt. Port jest odczytywany z pliku wskazanego przez `--dataEnv`.
 
 Wybierz jeden z dwóch formatów konfiguracji. Sposób odczytu określa kod w [mainApp.cpp](mainApp.cpp). Nazwa pliku jest dowolna, a ścieżki względne są liczone od katalogu roboczego programu.
 
@@ -136,7 +136,8 @@ Wartości w [httpServer.h](httpServer/httpServer.h) obowiązują po przebudowani
 | `MAX_ACCEPT_SOCKETS_COUNT` | 200 | Limit gniazd oczekujących w kolejce. Wartość `0` wyłącza limit. |
 | `MAX_READ_SOCKET_TIMEOUT` | 6000 ms | Czas na odczyt całego żądania od pobrania gniazda z kolejki. |
 | `MAX_SEND_SOCKET_TIMEOUT` | 6000 ms | Czas na wysłanie całej odpowiedzi. |
-| `MAX_REQ_RESP_BUFFER` | 15 000 B | Rozmiar bufora żądania lub odpowiedzi. |
+| `MAX_REQ_BUFFER` | 15 000 B | Bufor żądania HTTP. Na linię żądania, nagłówki, separatory i treść przypada łącznie 14 999 B. Ostatni bajt jest zarezerwowany na `\0`. |
+| `MAX_RESP_BUFFER` | 15 000 B | Bufor odpowiedzi HTTP obejmujący linię statusu, nagłówki, separatory i treść. |
 | `MAX_REQUEST_HEADERS` | 200 | Limit nagłówków żądania. |
 | `MAX_REQUEST_PARAMS` | 200 | Limit parametrów żądania. |
 

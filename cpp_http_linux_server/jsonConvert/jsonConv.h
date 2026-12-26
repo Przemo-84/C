@@ -71,11 +71,7 @@ int clearJsonObjectsPointers(json_object* jsonObject); //clear recursive json_ob
 
 int clearJsonObjectsArrays(vector<array_value> * arrayValues); //clear recursive json array and free all allocated buffers and arrays and other json objects
 
-int parse_json_array(char * buffer, int bufferLen, int * start_position, vector<array_value> * array_values, unsigned int * stackLevel = NULL); // function parse only array. If start_position = NULL function clear objects if error ocurse. If success return 0 
-
 int parse_json(char * buffer, int bufferLen, int * start_position, json_object * jsonObject, unsigned int * stackLevel = NULL); // function parse buffer to json object. If start_position = NULL function clear objects if error ocurse. If success return 0 
-
-int stringify_json_array(vector<array_value>* arrayValues, char * buffer, int bufferLen, int * start_position); // function stringify only array. If start_position = NULL function clear objects if error ocurse. If success return 0 
 
 int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int * start_position); // function stringify json object. If start_position = NULL function clear objects if error ocurse. If success return 0  
 

@@ -24,7 +24,9 @@
 
 #endif
 
-#define MAX_REQ_RESP_BUFFER 15000
+#define MAX_REQ_BUFFER 15000
+
+#define MAX_RESP_BUFFER 15000
 
 #define MAX_HEADER_ITEM_SISE 50
 
@@ -67,7 +69,7 @@ struct socket_request
 {
 	int socket;
 	int recvLen;
-	char buffer[MAX_REQ_RESP_BUFFER];
+	char buffer[MAX_REQ_BUFFER];
 	sockaddr_in sAddr;
 };
 
@@ -202,7 +204,7 @@ public:
 
 	~http_server();
 
-	int init_server(int port);
+	int init_server(int port, const char * address);
 
 	void clearThreads(bool is_error);
 

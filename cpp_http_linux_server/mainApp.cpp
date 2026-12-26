@@ -9,10 +9,9 @@
 #include <sys/poll.h>
 #include <chrono>
 #include <map>
+#include <limits>
 
 #include<exception>
-
-
 
 
 #define NITEMS(arr)  (sizeof((arr)) / sizeof((arr)[0]))
@@ -81,8 +80,9 @@ condition_variable time_cv;
 int main(int argc, char* argv[])
 {
     fstream pl;
-    dataConnections dataConnect;
-    int retCode = -1;
+    dataConnections dataConnect;  
+
+    int retCode = 0;
 
     //std::map<std::string, std::string> datConnections_map;            // is used when config file is created in standard editor
     //char * dataConnections_fields[]{ (char*)"port"};
@@ -91,12 +91,12 @@ int main(int argc, char* argv[])
     int dataConnect_argIndex = -1;
 
 
-    char dataEnv[50];
+    char dataEnv[51];
 
 
     memset(&dataConnect, 0, sizeof(dataConnections));
 
-    memset(dataEnv, 0, 50);
+    memset(dataEnv, 0, sizeof(dataEnv));
 
     printf("\033[22;31m");
 
@@ -152,14 +152,14 @@ int main(int argc, char* argv[])
         }
 
         if (dataConnect_argIndex > 0)
-            initDataEnv(argv[dataConnect_argIndex], argv[dataConnect_argIndex + 1]);
+            retCode = initDataEnv(argv[dataConnect_argIndex], argv[dataConnect_argIndex + 1]);
         
         printf("\033[22;31m");
         printf("\n\nlinux_http_server został zatrzymany............\n\n\033[0m");
 
         cout.flush();
 
-        return 0;
+        return retCode;
     }
     else
     {
@@ -180,7 +180,7 @@ int main(int argc, char* argv[])
             return -1;
         }
 
-        if (strlen(argv[2]) > 50)
+        if (strlen(argv[2]) >= sizeof(dataEnv))
         {
             printf("\nPodano zbyd długą nazwę pliku\nMaksymalna długość nazwy pliku to 50 znaków\n\n");
 
@@ -194,7 +194,9 @@ int main(int argc, char* argv[])
         while (argIndex < argc)
         {
             if (strcmp(argv[argIndex], "--dataEnv") == 0)
-                strcpy(dataEnv, argv[argIndex + 1]);
+            {
+                strncpy(dataEnv, argv[argIndex + 1], sizeof(dataEnv) - 1);
+            }
 
             argIndex += run_args_count;
         }
@@ -232,6 +234,19 @@ int main(int argc, char* argv[])
 
         /*---------------  Commited block code above is used to read configuration from file created in standard editor ------------------*/
 
+
+        pl.seekg(0, ios_base::end);
+
+        if (pl.tellg() !=
+            static_cast<std::streamoff>(sizeof(dataConnections)))
+        {
+            pl.close();
+
+            printf("Nieprawidłowy rozmiar pliku konfiguracji.\n");
+
+            return -2;
+        }
+
         pl.seekg(0, ios_base::beg);
 
         pl.read((char*)&dataConnect, sizeof(dataConnections));
@@ -249,6 +264,13 @@ int main(int argc, char* argv[])
         }
 
         pl.close();
+
+        if (dataConnect.port < 1 || dataConnect.port > 65535)
+        {
+            printf("Nieprawidłowy port w pliku konfiguracji.\n");
+
+            return -2;
+        }
 
 
         httpServer = new http_server();
@@ -277,7 +299,7 @@ int main(int argc, char* argv[])
 
         routerFunc_setDataPointers(&dataConnect, httpServer, sqlModule);
 
-        retCode = httpServer->init_server(dataConnect.port);
+        retCode = httpServer->init_server(dataConnect.port, "127.0.0.1");
 
         if (retCode == 0)
         {
@@ -344,18 +366,40 @@ void * mainApp_commands( bool console_mode_enable)
         {
             if (fd[0].revents & POLLIN)
                 return NULL;
-            else if (console_mode_enable && fd[1].revents & POLLIN)
+            else if (console_mode_enable)
             {
-                memset(komenda, 0, 250);
-                cin.getline(komenda, 250);
-
-                if (strcmp(komenda, "close") == 0)
-                    return nullptr;
-                else
+                if (fd[1].revents & POLLIN)
                 {
-                    printf("\033[22;0m");
+                    memset(komenda, 0, 250);
+                    cin.getline(komenda, 250);
 
-                    printf("Poprawne komendy :\nclose - zamyka program\nPodaj komende : ");
+                    if (cin.eof() || cin.bad())
+                    {
+                        console_mode_enable = false;
+                        printf("\nStdin niedostępne. Konsola wyłączona. Zamykanie CTR-C\n");
+                        cout.flush();
+                        continue;
+                    }
+                    if (cin.fail())
+                    {
+                        cin.clear();
+                        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+                    }
+
+                    if (strcmp(komenda, "close") == 0)
+                        return nullptr;
+                    else
+                    {
+                        printf("\033[22;0m");
+
+                        printf("Poprawne komendy :\nclose - zamyka program\nPodaj komende : ");
+                        cout.flush();
+                    }
+                }
+                else if (fd[1].revents & POLLNVAL || fd[1].revents & POLLERR || fd[1].revents & POLLHUP)
+                {
+                    console_mode_enable = false;
+                    printf("\nStdin niedostępne. Konsola wyłączona. Zamykanie CTR-C\n");
                     cout.flush();
                 }
             }

@@ -115,7 +115,7 @@ rooting_callback_status get_json(int s2, sockaddr_in sa2, request* req, pthread_
 
 	memset((void*)&req_resp_h, 0, sizeof(req_resp_header));
 
-	memset(jsonBuffer, 0, 1500);
+	memset(jsonBuffer, 0, sizeof(jsonBuffer));
 	memset(req_respJson, 0, 100);
 
 	req_resp_header rh[] = {
@@ -150,7 +150,8 @@ rooting_callback_status get_json(int s2, sockaddr_in sa2, request* req, pthread_
 
 				if (i == 0)
 				{
-					http_server::addreq_respBuffer(&resp, jsonBuffer, (int)strlen(jsonBuffer));
+					int l = (int)strlen(jsonBuffer);
+					http_server::addreq_respBuffer(&resp, jsonBuffer, l);
 				}
 				else
 				req_respJson_size = sprintf(req_respJson, "{\"json_object\": \"false stringify\"}");
@@ -203,7 +204,7 @@ rooting_callback_status send_serverStatus(int s2, sockaddr_in sa2, request * req
 
 	memset(htmlBody, 0, 1500);
 
-	sprintf(htmlBody, "<HTML>\r\n<HEAD>\r\n<TITLE>\r\nHttp Linux Server\r\n</TITLE><meta name=\"viewport\" content=\"width=device-width, height=device-height, initial-scale=1.0\">\r\n</HEAD>\r\n<BODY>\r\n<br/><span style=\"position : relative; display: block; left: 20%; width: 70%; text-align:left; font-family: \'Tahoma\'; font-weight: bold; font-size:24px; letter-spacing:1px; word-spacing: 2px\">\r\nWelcome to Http linux Server!\r\n</span><br/><br/><span style=\" position: relative; display: block; left: 20%; width: 70%; text-align:left; font-family: \'Tahoma\'; font-size: 18px; letter-spacing:1px; word-spacing: 3px\">If you see this page, the Http Linux server is successfully installed and working. Further configuration is required.<br/><br/>\r\n</span></BODY>\r\n</HTML>\r\n");
+	sprintf(htmlBody, "<HTML>\r\n<HEAD>\r\n<TITLE>\r\nHttp Linux Server\r\n</TITLE><meta name=\"viewport\" content=\"width=device-width, height=device-height, initial-scale=1.0\">\r\n</HEAD>\r\n<BODY>\r\n<br/><span style=\"position : relative; display: block; left: 20%%; width: 70%%; text-align:left; font-family: \'Tahoma\'; font-weight: bold; font-size:24px; letter-spacing:1px; word-spacing: 2px\">\r\nWelcome to Http linux Server!\r\n</span><br/><br/><span style=\" position: relative; display: block; left: 20%%; width: 70%%; text-align:left; font-family: \'Tahoma\'; font-size: 18px; letter-spacing:1px; word-spacing: 3px\">If you see this page, the Http Linux server is successfully installed and working. Further configuration is required.<br/><br/>\r\n</span></BODY>\r\n</HTML>\r\n");
 
 	int rhSize = sizeof(rh) / sizeof(req_resp_header);
 	//memset(&resp, 0, sizeof(resp));
@@ -270,7 +271,7 @@ rooting_callback_status send_serverError(int s2, int code, char * message, int m
 
 	memset(htmlBody, 0, 1500);
 
-	sprintf(htmlBody, "<HTML>\r\n<HEAD>\r\n<TITLE>\rHttp linux server\r\n</TITLE><meta name=\"viewport\" content=\"width=device-width, height=device-height, initial-scale=1.0\">\r\n</HEAD>\r\n<BODY>\r\n<br/><span style=\"position : relative; display: block; left: 20%; width: 60%; text-align:center; font-family: \'Tahoma\'; font-weight: bold; font-size:24px; letter-spacing:1px; word-spacing: 2px\">\r\nWelcome to Http Linux Server!\r\n</span><br/><br/><span style=\" position: relative; display: block; left: 20%; width: 60%; text-align:center; font-family: \'Tahoma\'; font-size: 18px; letter-spacing:1px; word-spacing: 3px\">Error Code: %d %s<br/><br/>\r\n</span></BODY>\r\n</HTML>\r\n", code, message);
+	sprintf(htmlBody, "<HTML>\r\n<HEAD>\r\n<TITLE>\rHttp linux server\r\n</TITLE><meta name=\"viewport\" content=\"width=device-width, height=device-height, initial-scale=1.0\">\r\n</HEAD>\r\n<BODY>\r\n<br/><span style=\"position : relative; display: block; left: 20%%; width: 60%%; text-align:center; font-family: \'Tahoma\'; font-weight: bold; font-size:24px; letter-spacing:1px; word-spacing: 2px\">\r\nWelcome to Http Linux Server!\r\n</span><br/><br/><span style=\" position: relative; display: block; left: 20%%; width: 60%%; text-align:center; font-family: \'Tahoma\'; font-size: 18px; letter-spacing:1px; word-spacing: 3px\">Error Code: %d %s<br/><br/>\r\n</span></BODY>\r\n</HTML>\r\n", code, message);
 
 	http_server::addreq_respBuffer(&resp, htmlBody, (int)strlen(htmlBody));
 

@@ -1,82 +1,85 @@
 #include "helpFuncs.h"
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
+#include <string.h>
+ 
 
-bool caseInsensitiveCharCompare(char a, char b)
+int getHeaderValue(char * buffer, unsigned int bufferLen, char * header_name, char * out_headerValue, unsigned int * in_out_headerValue_length)
 {
-	return tolower(a) == tolower(b);
-}
+    if (buffer == NULL || bufferLen < 0 || header_name == NULL || out_headerValue == NULL || in_out_headerValue_length == NULL || * in_out_headerValue_length < 0)
+        return -2;
 
-int caseInsensitiveSubstringSearch(const string& str, const string& substr)
+    int retCode = 0;
 
-{
-    auto it = search(str.begin(), str.end(), substr.begin(), substr.end(), caseInsensitiveCharCompare);
+    int header_name_size = (int)strlen(header_name);
 
-    if (it != str.end()) 
-        return (int)(it - str.begin());
-    else 
-        return -1;
+    char * buffer_ = nullptr;
+    char * outer_buffer_line = nullptr;
+    char* buffer_line = nullptr;
 
-}
+    buffer_ = (char*)calloc(sizeof(char), (size_t)bufferLen + 1);
 
-int getContentLengthHeaderValue(char * buff, int startPos, int buff_len)
-{
-    char contentLength_buff[10];
-    int contentLength_pos = 0;
+    memcpy((void*)buffer_, (void*)buffer, (size_t)bufferLen);
 
-    memset(contentLength_buff, 0, 10);
+    buffer_line = strtok_r(buffer_, (char*)"\r\n", &outer_buffer_line);
 
-    if (startPos >= buff_len)
-        return -1;
-
-    int pos = startPos;
-
-    while (buff[pos] != ':')
+    while (buffer_line != NULL)
     {
-        if (buff[pos] != ' ' && buff[pos] != '\t')
-            return -1;
 
-        pos++;
-        
-        if (pos >= buff_len)
-            return -1;
-    }
+        int buffer_line_length = (int)strlen(buffer_line);
 
-    pos++;
-
-    if (pos >= buff_len)
-        return -1;
-
-    while (buff[pos] == ' ' || buff[pos] == '\t')
-    {
-        pos++;
-
-        if (pos >= buff_len)
-            return -1;
-    }
-
-    while (buff[pos] != '\r')
-    {
-        if (contentLength_pos > 9)
-            return -1;
-
-        if (buff[pos] >= 48 && buff[pos] <= 57)
+        if (buffer_line_length > header_name_size)
         {
-            
-            contentLength_buff[contentLength_pos] = buff[pos];
-            contentLength_pos++;
-        }
-        else
-            return -1;
+            char * header_name_value_rest = nullptr;
 
-        pos++;
+            char * headerName = strtok_r(buffer_line, ":", &header_name_value_rest);
+
+            int retCmp = strcasecmp(headerName, header_name);
+
+            if(retCmp == 0)
+            { 
+
+                char * header_value = header_name_value_rest;
+                int value_white_chars = 0;
+
+                while (*header_value == ' ' || *header_value == '\t')
+                {
+                    header_value++;
+                    value_white_chars++;
+                }
+
+                int header_value_length = (int)strlen(header_value);
+                while (*(header_value + (header_value_length - 1)) == ' ' || *(header_value + (header_value_length - 1)) == '\t')
+                {
+                    header_value_length--;
+                    value_white_chars++;
+                }
+
+
+                if (header_value_length > (int) *in_out_headerValue_length)
+                {
+                    retCode = -1;
+                    *in_out_headerValue_length = header_value_length;
+                }
+                else
+                {
+                    memcpy(out_headerValue, header_value, header_value_length);
+                    retCode = (headerName - buffer_);
+                    *in_out_headerValue_length = header_value_length + value_white_chars;
+                }
+
+                break;
+            }
+      
+        }
+
+        buffer_line = strtok_r(NULL, (char*)"\r\n", &outer_buffer_line);
+
     }
 
-    if (pos + 1 >= buff_len)
-        return -1;
-    else if (buff[pos + 1] != '\n')
-        return -1;
-
-    return atoi(contentLength_buff);
-
+    free(buffer_);
+    return retCode;
 }
 
 int ito_a(int value, char * buff, int maxBuffer_size)

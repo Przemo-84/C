@@ -63,13 +63,17 @@ int clearJsonObjectsArrays(vector<array_value> * arrayValues)
 	return 0;
 }
 
-int parse_json_array(char * buffer, int bufferLen, int * start_position, vector<array_value> * array_values, unsigned int * stackLevel)
+// Internal recursive helper.
+// Memory cleanup is handled by the root parse_json() call.
+
+static int parse_json_array(char * buffer, int bufferLen, int * start_position, vector<array_value> * array_values, unsigned int * stackLevel)
 {
 	int pos = 0;
 	int i = 0;
 	int retVal = 0;
 	array_value av;
 	bool is_value_first_slash = false;
+	bool is_nextValue = false;
 	unsigned int stack_level = stackLevel == NULL ? 0 : *stackLevel + 1;
 
 	if (buffer == NULL || array_values == NULL)
@@ -81,7 +85,8 @@ int parse_json_array(char * buffer, int bufferLen, int * start_position, vector<
 
 	while (1)
 	{
-		memset(&av, 0, sizeof(array_value));
+		//memset(&av, 0, sizeof(array_value));
+		av = array_value{};
 
 		while (buffer[pos] == ' ' || buffer[pos] == '\t' || buffer[pos] == '\r' || buffer[pos] == '\n')
 		{
@@ -198,7 +203,14 @@ int parse_json_array(char * buffer, int bufferLen, int * start_position, vector<
 			}
 		}
 		else if (buffer[pos] == ']')
-			break;
+		{
+			if (is_nextValue)
+			{
+				retVal = 11;
+			}
+
+				break;
+		}
 		else
 		{
 			retVal = 11; break;
@@ -240,10 +252,13 @@ int parse_json_array(char * buffer, int bufferLen, int * start_position, vector<
 							break;
 						}
 					}
-					else if (buffer[pos] == ',' || buffer[pos] == ']')
+					else if (buffer[pos] == ',')
 					{
+						is_nextValue = true;
 						break;
 					}
+					else if (buffer[pos] == ']')
+						break;
 					else if (buffer[pos] == ' ' || buffer[pos] == '\t' || buffer[pos] == '\r' || buffer[pos] == '\n')
 						is_space = true;
 					else
@@ -355,7 +370,7 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 	int pos = 0;
 	int retVal = 0;
 	json_object * joP = NULL;
-	key_item keyIt;
+	key_item keyIt {};
 	bool is_anyKey = false;
 	bool is_nextKey = false;
 	bool is_value_first_slash = false;
@@ -391,7 +406,7 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 
 	while (1)
 	{
-		if (buffer[pos] == '}')
+		if (buffer[pos] == '}' && !is_nextKey)
 			break;
 		
 		while (buffer[pos] != '"')
@@ -418,7 +433,8 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 		if (retVal != 0)
 			break;
 
-		memset((void*) & keyIt, 0, sizeof(key_item));
+		keyIt = key_item{};
+
 		is_nextKey = false;
 
 		for (i = 0; i < MAX_KEY_NAME_SIZE; i++)
@@ -571,10 +587,10 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 
 			retVal = parse_json_array(buffer, bufferLen, &pos, &keyIt.arrayValues, &stack_level);
 
+			joP->key_items.push_back(keyIt);
+
 			if (retVal == -1)
 				break;
-
-			joP->key_items.push_back(keyIt);
 
 			if (retVal != 0)
 			{
@@ -761,33 +777,7 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 			{
 				if (buffer[pos] != ' ' && buffer[pos] != '\r' && buffer[pos] != '\n' && buffer[pos] != '\t')
 				{
-					char buf[50];
-					memset(buf, 0, 50);
-					memcpy(buf, buffer, bufferLen);
 					retVal = 46; break;
-				}
-
-				if (buffer[pos] == '\r')
-				{
-					if (pos + 1 > bufferLen)
-					{
-						retVal = 47; break;
-					}
-					if (buffer[pos + 1] != '\n')
-					{
-						retVal = 48; break;
-					}
-				}
-				else if (buffer[pos] == '\n')
-				{
-					if (pos == 0)
-					{
-						retVal = 49; break;
-					}
-					if (buffer[pos - 1] != '\r')
-					{
-						retVal = 50; break;
-					}
 				}
 
 				pos++;
@@ -809,7 +799,11 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 	return retVal;
 }
 
-int stringify_json_array(vector<array_value> * arrayValues, char * buffer, int bufferLen, int * start_position)
+
+// Internal recursive helper.
+// Memory cleanup is handled by the root stringify_json() call.
+
+static int stringify_json_array(vector<array_value> * arrayValues, char * buffer, int bufferLen, int * start_position)
 {
 	int retVal = 0;
 	array_value av;
@@ -917,19 +911,22 @@ int stringify_json_array(vector<array_value> * arrayValues, char * buffer, int b
 				pos += arrayValue_buffer_size;
 			}
 		}
+
+		if (retVal != 0)
+			break;
 	
 	}
 
 	if (retVal == 0)
 	{
 
-		if (pos + 1 > bufferLen)
+		if (pos + 2 > bufferLen)
 			retVal = 5;
 		else
 		{
 
-			buffer[pos] = ']';
-			pos++;
+			buffer[pos++] = ']';
+			buffer[pos] = '\0';
 		}
 	}
 
@@ -979,6 +976,12 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 
 		if (ki.arrayValues.empty() && ki.next == NULL)
 		{
+			if (pos + (keyItem_buffer_size + 4) > bufferLen)
+			{
+				retVal = 3;
+				break;
+			}
+
 			if (ki.is_array_value)
 			{
 				sprintf(&buffer[pos], "\"%s\":[]", ki.keyName);
@@ -991,9 +994,9 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 			{
 				keyItem_buffer_size++;
 
-				if (pos + keyItem_buffer_size > bufferLen)
+				if (pos + keyItem_buffer_size >= bufferLen)
 				{
-					retVal = 3;
+					retVal = 4;
 					break;
 				}
 
@@ -1007,7 +1010,7 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 					{
 						if (pos + 1 > bufferLen)
 						{
-							retVal = 4;
+							retVal = 5;
 							break;
 						}
 
@@ -1025,7 +1028,7 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 
 						if (pos + 1 > bufferLen)
 						{
-							retVal = 5;
+							retVal = 6;
 							break;
 						}
 					}
@@ -1035,7 +1038,7 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 
 					if (pos + 1 > bufferLen)
 					{
-						retVal = 6;
+						retVal = 7;
 						break;
 					}
 
@@ -1045,9 +1048,9 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 			{
 				keyItem_buffer_size += (int)strlen(ki.value);
 
-				if (pos + keyItem_buffer_size > bufferLen)
+				if (pos + keyItem_buffer_size >= bufferLen)
 				{
-					retVal = 7;
+					retVal = 8;
 					break;
 				}
 				sprintf(&buffer[pos], "\"%s\":%s", ki.keyName, ki.value);
@@ -1058,9 +1061,9 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 		}
 		else if (ki.next != NULL)
 		{
-			if (pos + keyItem_buffer_size > bufferLen)
+			if (pos + keyItem_buffer_size >= bufferLen)
 			{
-				retVal = 8;
+				retVal = 9;
 				break;
 			}
 
@@ -1071,9 +1074,9 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 		}
 		else if (!ki.arrayValues.empty())
 		{
-			if (pos + keyItem_buffer_size > bufferLen)
+			if (pos + keyItem_buffer_size >= bufferLen)
 			{
-				retVal = 9;
+				retVal = 10;
 				break;
 			}
 
@@ -1091,14 +1094,13 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 	if (retVal == 0)
 	{
 
-		if (pos + 1 > bufferLen)
+		if (pos + 2 > bufferLen)
 			retVal = 10;
 		else
 		{
 
-			buffer[pos] = '}';
-
-			pos++;
+			buffer[pos++] = '}';
+			buffer[pos] = '\0';
 		}
 	}
 
