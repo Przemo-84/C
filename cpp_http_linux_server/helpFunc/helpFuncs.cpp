@@ -50,7 +50,7 @@ int getHeaderValue(char * buffer, unsigned int bufferLen, char * header_name, ch
                 }
 
                 int header_value_length = (int)strlen(header_value);
-                while (*(header_value + (header_value_length - 1)) == ' ' || *(header_value + (header_value_length - 1)) == '\t')
+                while (header_value_length > 0 && (*(header_value + (header_value_length - 1)) == ' ' || *(header_value + (header_value_length - 1)) == '\t'))
                 {
                     header_value_length--;
                     value_white_chars++;
@@ -65,7 +65,7 @@ int getHeaderValue(char * buffer, unsigned int bufferLen, char * header_name, ch
                 else
                 {
                     memcpy(out_headerValue, header_value, header_value_length);
-                    retCode = (headerName - buffer_);
+                    retCode = (int)(headerName - buffer_);
                     *in_out_headerValue_length = header_value_length + value_white_chars;
                 }
 

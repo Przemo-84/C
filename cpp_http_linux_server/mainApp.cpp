@@ -77,6 +77,7 @@ pthread_t mainApp_thread;
 
 condition_variable time_cv;
 
+
 int main(int argc, char* argv[])
 {
     fstream pl;
@@ -84,6 +85,9 @@ int main(int argc, char* argv[])
 
     int retCode = 0;
 
+    setlocale(LC_ALL, "");
+
+   
     //std::map<std::string, std::string> datConnections_map;            // is used when config file is created in standard editor
     //char * dataConnections_fields[]{ (char*)"port"};
     
@@ -119,6 +123,15 @@ int main(int argc, char* argv[])
         printf("\033[22;31m");
         printf("\n\nlinux_http_server został zatrzymany............\n\n\033[0m");
 
+        return -1;
+    }
+
+    if (argc > 2 && strlen(argv[2]) >= sizeof(dataEnv))
+    {
+        printf("\nPodano zbyd długą nazwę pliku\nMaksymalna długość nazwy pliku to 50 znaków\n\n");
+
+        printf("\033[22;31m");
+        printf("\n\nlinux_http_server został zatrzymany............\n\n\033[0m");
         return -1;
     }
 
@@ -177,15 +190,6 @@ int main(int argc, char* argv[])
             printf("Podano nieprawidłowy argument\n\n");
             printf("  Uruchomienia programu\n");
             printf("      --dataEnv [nazwa_zapisanego_pliku]\n\n");
-            return -1;
-        }
-
-        if (strlen(argv[2]) >= sizeof(dataEnv))
-        {
-            printf("\nPodano zbyd długą nazwę pliku\nMaksymalna długość nazwy pliku to 50 znaków\n\n");
-
-            printf("\033[22;31m");
-            printf("\n\nlinux_http_server został zatrzymany............\n\n\033[0m");
             return -1;
         }
 

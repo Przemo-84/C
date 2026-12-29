@@ -22,7 +22,7 @@ using namespace std;
 
 	#define MAX_ARRAY_VALUE_SIZE 1000
 
-	#define MAX_PARSER_RECURSIVE_DEPP_COUNT 4
+	#define MAX_PARSER_RECURSIVE_DEPP_COUNT 25
 
 #endif
 
@@ -33,21 +33,25 @@ struct array_value
 
 	VALUE_TYPE item_type;
 	char array_value[MAX_ARRAY_VALUE_SIZE];
-	bool is_fraction;
-	void * jsonObject;
-	void * next;
+	unsigned int value_size = 0;
+	bool is_fraction = false;
+	bool is_exponent = false;
+	void * jsonObject = nullptr;
+	void * next = nullptr;
 };
 
 struct key_item
 {
 	char keyName[MAX_KEY_NAME_SIZE];
 	char value[MAX_VALUE_SIZE];
+	unsigned int value_size = 0;
 	vector<array_value> arrayValues;
-	bool is_boolean_value;
-	bool is_array_value;
-	bool is_digit_value;
-	bool is_fraction; 
-	void * next;
+	bool is_boolean_value = false;
+	bool is_array_value = false;
+	bool is_digit_value = false;
+	bool is_fraction = false;
+	bool is_exponent = false;
+	void * next = nullptr;
 };
 
 struct json_object
@@ -58,10 +62,10 @@ struct json_object
 struct value_item
 {
 	VALUE_TYPE value_type;
-	char* value;
+	char * value;
 	vector<array_value> * arrayValues;
-	bool booleanValue;
-	long numberValue;
+	bool booleanValue = false;
+	long numberValue = 0;
 	json_object * jsonObject;
 };
 

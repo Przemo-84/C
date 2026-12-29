@@ -2,8 +2,10 @@
 #ifndef JSON_CONVERT_FUNCS
 
 	#include "jsonConv.h"
-
+	#include <ctype.h>
 	#include <regex>
+	#include <locale>
+	#include <codecvt>
 
 #endif
 
@@ -63,16 +65,515 @@ int clearJsonObjectsArrays(vector<array_value> * arrayValues)
 	return 0;
 }
 
+// Internal unicode parser helper.
+
+static int parse_unicode(char * buffer, int bufferLen, int * start_position, char * out_buffer, int * out_buffer_pos, int out_buffer_size)
+{
+	int retVal = 0;
+	int pos = *start_position;
+	int i = 0;
+	bool is_surogats = false;
+	char unicode_str[10], surogat_ch[5];
+	
+	const uint16_t min_h_surogat = 0xD800;
+	const uint16_t max_h_surogat = 0xDBFF;
+	
+	const uint16_t min_l_surogat = 0xDC00;
+	const uint16_t max_l_surogat = 0xDFFF;
+
+	memset((void *)unicode_str, 0, 10);
+	memset((void*)surogat_ch, 0, 5);
+
+	while (1)
+	{
+		if (bufferLen < pos + 5 || out_buffer_size < *out_buffer_pos + 5)
+			retVal = -1;
+		else
+		{
+			for (i = 0; i < 4; i++)
+			{
+				if (!std::isxdigit(buffer[pos]))
+				{
+					retVal = -2;
+					break;
+				}
+
+				surogat_ch[i] = buffer[pos++];
+			}
+		}
+
+		if (retVal != 0)
+			break;
+
+		unsigned int surogat = (unsigned int)stoi(surogat_ch, 0, 16);
+
+		if (surogat >= min_h_surogat && surogat <= max_h_surogat)
+		{
+			if (bufferLen < pos + 5 || is_surogats)
+			{
+				retVal = -2;
+				break;
+			}
+			
+			is_surogats = true;
+
+			memcpy((void*)unicode_str, (void*)surogat_ch, (size_t)4);
+
+			memset((void*)surogat_ch, 0, 4);
+
+			pos += 2;
+
+			continue;
+		}
+		else if (surogat >= min_l_surogat && surogat <= max_l_surogat)
+		{
+			if (!is_surogats)
+			{
+				retVal = -3;
+				break;
+			}
+
+			memcpy((void*)&unicode_str[4], (void*)surogat_ch, (size_t)4);
+			break;
+		}
+		else
+		{
+			memcpy((void*)unicode_str, (void*)surogat_ch, (size_t)4);
+			break;
+		}
+	}
+
+	if (retVal == 0)
+	{
+		unsigned long int u_code_dec = static_cast<unsigned long int> (stoul(unicode_str, 0, 16));
+		size_t ret = 0;
+		char unicode_cstr[10] = { 0 };
+		wchar_t wchar_t_codepoint[3];
+		uint32_t codepoint = 0;
+
+		if (u_code_dec > 0)
+		{
+
+			codepoint = is_surogats ? (uint32_t)(0x10000
+				+ (((u_code_dec >> 16) - min_h_surogat) << 10)
+				+ ((u_code_dec & 0xFFFF) - min_l_surogat)) : (uint32_t)u_code_dec;
+
+
+			memset((void*)wchar_t_codepoint, 0, sizeof(wchar_t) * 3);
+
+			memcpy((void*)wchar_t_codepoint, (void*)&codepoint, sizeof(uint32_t));
+
+			ret = wcstombs(unicode_cstr, (wchar_t*)&wchar_t_codepoint, sizeof(unicode_cstr));
+		}
+		else
+			ret = 1;
+
+		if (ret > 0)
+		{
+
+			//std::wstring_convert<std::codecvt_utf8<char32_t>, char32_t> conv1;
+			//std::string u8str = conv1.to_bytes(decimal_char);
+
+			//const char * u8ch = u8str.c_str();
+
+			memcpy((void*)&out_buffer[*out_buffer_pos], (void*)unicode_cstr, ret);
+		}
+
+		*start_position = pos-1;
+		*out_buffer_pos += (int)ret;
+	}
+	
+	return retVal;
+}
+
+// Internal json value parser helper.
+
+static int parse_value(char * buffer, int bufferLen, int * start_position, key_item & keyIt)
+{
+	int retVal = 0;
+	bool  is_space = false;
+	bool is_value_first_slash = false;
+	int pos = *start_position;
+	int i = 0;
+
+	for (i = 0; i < MAX_VALUE_SIZE;)
+	{
+		if (keyIt.is_digit_value)
+		{
+			if (buffer[pos] >= 48 && buffer[pos] <= 57 && !is_space)
+				keyIt.value[i++] = buffer[pos];
+			else if (buffer[pos] == ',' || buffer[pos] == '}' || buffer[pos] == '\r' || buffer[pos] == '\n')
+				break;
+			else if (buffer[pos] == '.')
+			{
+				if (keyIt.is_exponent)
+				{
+					retVal = -31;
+					break;
+				}
+				if (!keyIt.is_fraction)
+				{
+					keyIt.value[i++] = buffer[pos];
+					keyIt.is_fraction = true;
+				}
+				else
+				{
+					retVal = -32;
+					break;
+				}
+			}
+			else if (buffer[pos] == 'e' || buffer[pos] == 'E')
+			{
+				if (keyIt.is_exponent || i == 0)
+				{
+					retVal = -12;
+					break;
+				}
+
+				if (buffer[pos - 1] == '.')
+				{
+					retVal = -13;
+					break;
+				}
+
+				keyIt.value[i++] = buffer[pos];
+				keyIt.is_exponent = true;
+
+			}
+			else if (buffer[pos] == '-')
+			{
+				if (i == 0)
+					keyIt.value[i++] = buffer[pos];
+				else if (buffer[pos - 1] == 'e' || buffer[pos - 1] == 'E')
+					keyIt.value[i++] = buffer[pos];
+				else
+				{
+					retVal = -32;
+					break;
+				}
+			}
+			else if (buffer[pos] == '+')
+			{
+				if (i == 0)
+				{
+					retVal = -13;
+					break;
+				}
+				else if (buffer[pos - 1] != 'e' && buffer[pos - 1] != 'E')
+				{
+					retVal = -12;
+					break;
+				}
+				keyIt.value[i++] = buffer[pos];
+
+			}
+			else if (buffer[pos] == ' ' || buffer[pos] == '\t' || buffer[pos] == '\r' || buffer[pos] == '\n')
+				is_space = true;
+			else
+			{
+				retVal = 35; break;
+			}
+		}
+		else
+		{
+			if (buffer[pos] == '\r' || buffer[pos] == '\n')
+			{
+				retVal = 36; break;
+			}
+			else if (buffer[pos] == '\\' && !is_value_first_slash)
+			{
+				is_value_first_slash = true;
+				
+			}
+			else if (buffer[pos] == '"')
+			{
+				if (is_value_first_slash)
+				{
+					keyIt.value[i++] = buffer[pos];
+					is_value_first_slash = false;
+				}
+				else
+				{
+					pos++;
+					if (pos >= bufferLen)
+						retVal = -35;
+					break;
+				}
+			}
+			else if (is_value_first_slash)
+			{
+				switch (buffer[pos])
+				{
+					case 'u':
+						if (i + 2 > MAX_VALUE_SIZE)
+						{
+							retVal = 37;
+							break;
+						}
+						//keyIt.value[i++] = '\\';
+						//keyIt.value[i++] = buffer[pos++];
+						pos++;
+
+
+						retVal = parse_unicode(buffer, bufferLen, &pos, keyIt.value, &i, MAX_VALUE_SIZE);
+
+						if (retVal != 0)
+							return retVal;
+
+						break;
+
+					case '\\':
+						keyIt.value[i++] = '\\';
+						break;
+					case 'n':
+						keyIt.value[i++] = '\n';
+						break;
+
+					case 't':
+						keyIt.value[i++] = '\t';
+						break;
+
+					case 'r':
+						keyIt.value[i++] = '\r';
+						break;
+
+					case 'b':
+						keyIt.value[i++] = '\b';
+						break;
+
+					case 'f':
+						keyIt.value[i++] = '\f';
+						break;
+
+					default:
+						keyIt.value[i++] = buffer[pos];
+						break;
+				}
+
+				is_value_first_slash = false;
+
+			}
+			else
+				keyIt.value[i++] = buffer[pos];
+		
+		
+		}
+
+		pos++;
+
+		if (pos >= bufferLen)
+		{
+			retVal = 38; break;
+		}
+
+	}
+
+	if (keyIt.is_exponent && (keyIt.value[i-1] == 'e' || keyIt.value[i-1] == 'E'))
+		retVal = 39;
+
+	keyIt.value_size = (unsigned int)i;
+
+	*start_position = pos;
+
+	return retVal;
+}
+
+// Internal json array parser helper.
+
+static int parse_array_value(char * buffer, int bufferLen, int * start_position, array_value& av, bool &is_nextValue)
+{
+	bool  is_space = false;
+	int pos = *start_position;
+	int retVal = 0;
+	bool is_value_first_slash = false;
+	int i = 0;
+
+	for (i = 0; i < MAX_ARRAY_VALUE_SIZE - 1;)
+	{
+		if (av.item_type == NUMBER)
+		{
+			if (buffer[pos] >= 48 && buffer[pos] <= 57 && !is_space)
+				av.array_value[i++] = buffer[pos];
+			else if (buffer[pos] == '.')
+			{
+				if (av.is_exponent)
+				{
+					retVal = -11;
+					break;
+				}
+				if (!av.is_fraction)
+				{
+					av.array_value[i++] = buffer[pos];
+					av.is_fraction = true;
+				}
+				else
+				{
+					retVal = -12;
+					break;
+				}
+			}
+			else if (buffer[pos] == 'e' || buffer[pos] == 'E')
+			{
+				if (av.is_exponent || i == 0)
+				{
+					retVal = -13;
+					break;
+				}
+				if (buffer[pos - 1] == '.')
+				{
+					retVal = -13;
+					break;
+				}
+				av.array_value[i++] = buffer[pos];
+				av.is_exponent = true;
+
+			}
+			else if (buffer[pos] == '-')
+			{
+				if (i == 0)
+					av.array_value[i++] = buffer[pos];
+				else if (buffer[pos - 1] == 'e' || buffer[pos - 1] == 'E')
+					av.array_value[i++] = buffer[pos];
+				else
+				{
+					retVal = -12;
+					break;
+				}
+			}
+			else if (buffer[pos] == '+')
+			{
+				if (i == 0)
+				{
+					retVal = -13;
+					break;
+				}
+				else if (buffer[pos - 1] != 'e' && buffer[pos - 1] != 'E')
+				{
+					retVal = -12;
+					break;
+				}
+				av.array_value[i++] = buffer[pos];
+
+			}
+			else if (buffer[pos] == ',')
+			{
+				is_nextValue = true;
+				break;
+			}
+			else if (buffer[pos] == ']')
+				break;
+			else if (buffer[pos] == ' ' || buffer[pos] == '\t' || buffer[pos] == '\r' || buffer[pos] == '\n')
+				is_space = true;
+			else
+			{
+				retVal = 12; break;
+			}
+
+		}
+		else
+		{
+			if (buffer[pos] == '\r' || buffer[pos] == '\n')
+			{
+				retVal = 13; break;
+			}
+			else if (buffer[pos] == '\\' && !is_value_first_slash)
+			{
+				is_value_first_slash = true;
+			}
+			else if (buffer[pos] == '"')
+			{
+				if (is_value_first_slash)
+				{
+					av.array_value[i++] = buffer[pos];
+					is_value_first_slash = false;
+				}
+				else
+				{
+					pos++;
+					if (pos >= bufferLen)
+						retVal = -37;
+
+					break;
+				}
+			}
+			else if (is_value_first_slash)
+			{
+				switch (buffer[pos])
+				{
+				case 'u':
+					if (i + 2 > MAX_VALUE_SIZE)
+					{
+						retVal = 37;
+						break;
+					}
+					pos++;
+
+					retVal = parse_unicode(buffer, bufferLen, &pos, av.array_value, &i, MAX_VALUE_SIZE);
+
+					if (retVal != 0)
+						return retVal;
+
+					break;
+
+					case 'n':
+						av.array_value[i++] = '\n';
+						break;
+
+					case 't':
+						av.array_value[i++] = '\t';
+						break;
+
+					case 'r':
+						av.array_value[i++] = '\r';
+						break;
+
+					case 'b':
+						av.array_value[i++] = '\b';
+						break;
+
+					case 'f':
+						av.array_value[i++] = '\f';
+						break;
+
+					default:
+						av.array_value[i++] = buffer[pos];
+						break;
+				}
+
+				is_value_first_slash = false;
+
+			}
+			else		
+				av.array_value[i++] = buffer[pos];
+		
+		}
+
+		pos++;
+
+		if (pos + 1 > bufferLen)
+		{
+			retVal = 15; break;
+		}
+	}
+
+
+	if (av.is_exponent && (av.array_value[i-1] == 'e' || av.array_value[i-1] == 'E'))
+			retVal = 16;
+	
+	av.value_size = (unsigned int)i;
+
+	*start_position = pos;
+	return retVal;
+}
+
 // Internal recursive helper.
 // Memory cleanup is handled by the root parse_json() call.
 
 static int parse_json_array(char * buffer, int bufferLen, int * start_position, vector<array_value> * array_values, unsigned int * stackLevel)
 {
 	int pos = 0;
-	int i = 0;
 	int retVal = 0;
 	array_value av;
-	bool is_value_first_slash = false;
 	bool is_nextValue = false;
 	unsigned int stack_level = stackLevel == NULL ? 0 : *stackLevel + 1;
 
@@ -128,6 +629,7 @@ static int parse_json_array(char * buffer, int bufferLen, int * start_position, 
 			strncpy(av.array_value, &buffer[pos], 4);
 			av.item_type = BOOLEAN;
 			pos += 4;
+			av.value_size = 4;
 		}
 		else if (buffer[pos] == 'f')
 		{
@@ -143,6 +645,7 @@ static int parse_json_array(char * buffer, int bufferLen, int * start_position, 
 			strncpy(av.array_value, &buffer[pos], 5);
 			av.item_type = BOOLEAN;
 			pos += 5;
+			av.value_size = 5;
 		}
 		else if (buffer[pos] == '[')
 		{
@@ -220,98 +723,8 @@ static int parse_json_array(char * buffer, int bufferLen, int * start_position, 
 			break;
 
 		if (av.item_type == STRING || av.item_type == NUMBER)
-		{
-			bool  is_space = false;
-
-			for (i = 0; i < MAX_ARRAY_VALUE_SIZE; i++)
-			{
-				if (av.item_type == NUMBER)
-				{
-					if (buffer[pos] >= 48 && buffer[pos] <= 57 && !is_space)
-						av.array_value[i] = buffer[pos];
-					else if (buffer[pos] == '.')
-					{
-						if (!av.is_fraction)
-						{
-							av.array_value[i] = buffer[pos];
-							av.is_fraction = true;
-						}
-						else
-						{
-							retVal = -11;
-							break;
-						}
-					}
-					else if (buffer[pos] == '-')
-					{
-						if (i == 0)
-							av.array_value[i] = buffer[pos];
-						else
-						{
-							retVal = -12;
-							break;
-						}
-					}
-					else if (buffer[pos] == ',')
-					{
-						is_nextValue = true;
-						break;
-					}
-					else if (buffer[pos] == ']')
-						break;
-					else if (buffer[pos] == ' ' || buffer[pos] == '\t' || buffer[pos] == '\r' || buffer[pos] == '\n')
-						is_space = true;
-					else
-					{
-						retVal = 12; break;
-					}
-
-				}
-				else
-				{
-					if (buffer[pos] == '\r' || buffer[pos] == '\n')
-					{
-						retVal = 13; break;
-					}
-					else if (buffer[pos] == '\\' && !is_value_first_slash)
-					{
-						is_value_first_slash = true;
-						i--;
-					}
-					else if (buffer[pos] == '"')
-					{
-						if (is_value_first_slash)
-						{
-							av.array_value[i] = buffer[pos];
-							is_value_first_slash = false;
-						}
-						else
-						{
-							pos++;
-
-							if (pos >= bufferLen)
-								retVal = 14;
-
-							break;
-						}
-					}
-					else
-					{
-						av.array_value[i] = buffer[pos];
-						is_value_first_slash = false;
-					}
-				}
-
-				pos++;
-
-				if (pos + 1 > bufferLen)
-				{
-					retVal = 15; break;
-				}
-
-			}
-
-		}
+			retVal = parse_array_value(buffer, bufferLen, &pos, av, is_nextValue);
+		
 
 		if (av.item_type != OBJECT && av.item_type != ARRAY)
 			array_values->push_back(av);
@@ -373,7 +786,6 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 	key_item keyIt {};
 	bool is_anyKey = false;
 	bool is_nextKey = false;
-	bool is_value_first_slash = false;
 	unsigned int stack_level = stackLevel == NULL ? 0 : *stackLevel + 1;
 
 	if (start_position != NULL)
@@ -550,6 +962,7 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 			strncpy(keyIt.value, &buffer[pos], 4);
 			keyIt.is_boolean_value = true;
 			pos += 4;
+			keyIt.value_size = 4;
 		}
 		else if (buffer[pos] == 'f')
 		{
@@ -565,6 +978,7 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 			strncpy(keyIt.value, &buffer[pos], 5);
 			keyIt.is_boolean_value = true;
 			pos += 5;
+			keyIt.value_size = 5;
 		}
 		else if (buffer[pos] == '[')
 		{
@@ -594,8 +1008,7 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 
 			if (retVal != 0)
 			{
-				retVal = 28; break;
-					
+				retVal = 28; break;	
 			}
 
 			pos++;
@@ -640,87 +1053,8 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 
 		if (!keyIt.is_boolean_value && !keyIt.is_array_value && keyIt.next == NULL)
 		{
-			for (i = 0; i < MAX_VALUE_SIZE; i++)
-			{
-				if (keyIt.is_digit_value)
-				{
-					if (buffer[pos] >= 48 && buffer[pos] <= 57)
-						keyIt.value[i] = buffer[pos];
-					else if (buffer[pos] == ',' || buffer[pos] == '}' || buffer[pos] == '\r' || buffer[pos] == '\n')
-					{
-						break;
-					}
-					else if (buffer[pos] == '.')
-					{
-						if (!keyIt.is_fraction)
-						{
-							keyIt.value[i] = buffer[pos];
-							keyIt.is_fraction = true;
-						}
-						else
-						{
-							retVal = -31;
-							break;
-						}
-					}
-					else if (buffer[pos] == '-')
-					{
-						if (i == 0)
-							keyIt.value[i] = buffer[pos];
-						else
-						{
-							retVal = -32;
-							break;
-						}
-					}
-					else
-					{
-						retVal = 35; break;
-					}
-				}
-				else
-				{
-					if (buffer[pos] == '\r' || buffer[pos] == '\n')
-					{
-						retVal = 36; break;
-					}
-					else if (buffer[pos] == '\\' && !is_value_first_slash)
-					{
-						is_value_first_slash = true;
-						i--;
-					}
-					else if (buffer[pos] == '"')
-					{
-						if (is_value_first_slash)
-						{
-							keyIt.value[i] = buffer[pos];
-							is_value_first_slash = false;
-						}
-						else
-						{
-							pos++;
 
-							if (pos >= bufferLen)
-								retVal = 37;
-
-							break;
-						}
-					}
-					else
-					{
-						keyIt.value[i] = buffer[pos];
-						is_value_first_slash = false;
-					}
-				}
-
-				pos++;
-
-				if (pos >= bufferLen)
-				{
-					retVal = 38; break;
-				}
-
-			}
+			retVal = parse_value(buffer, bufferLen, &pos, keyIt);
 
 			if (retVal != 0)
 				break;
@@ -844,7 +1178,7 @@ static int stringify_json_array(vector<array_value> * arrayValues, char * buffer
 			retVal = stringify_json((json_object*)av.jsonObject, buffer, bufferLen, &pos);
 		else
 		{
-			arrayValue_buffer_size = (int)strlen(av.array_value);
+			arrayValue_buffer_size = (int)av.value_size;
 
 			if (av.item_type == STRING)
 			{
@@ -859,9 +1193,9 @@ static int stringify_json_array(vector<array_value> * arrayValues, char * buffer
 				buffer[pos] = '"';
 				pos++;
 
-				for (int i = 0; i < (int)sizeof(av.array_value); i++)
+				for (int i = 0; i <= (int)av.value_size; i++)
 				{
-					if (av.array_value[i] == 0)
+					if (i == (int)av.value_size)
 					{
 						if (pos + 1 > bufferLen)
 						{
@@ -875,7 +1209,7 @@ static int stringify_json_array(vector<array_value> * arrayValues, char * buffer
 						break;
 					}
 
-					if (av.array_value[i] == '"')
+					if (av.array_value[i] == '"' || av.array_value[i] == '\\' || av.array_value[i] == '\n' || av.array_value[i] == '\r' || av.array_value[i] == '\t' || av.array_value[i] == '\f' || av.array_value[i] == '\b')
 					{
 						buffer[pos] = '\\';
 
@@ -883,11 +1217,56 @@ static int stringify_json_array(vector<array_value> * arrayValues, char * buffer
 
 						if (pos + 1 > bufferLen)
 						{
-							retVal = 5;
+							retVal = 6;
+							break;
+						}
+						switch (av.array_value[i])
+						{
+						case '\"':
+							buffer[pos] = '"';
+							break;
+
+						case '\\':
+							buffer[pos] = '\\';
+							break;
+
+						case '\n':
+							buffer[pos] = 'n';
+							break;
+
+						case '\r':
+							buffer[pos] = 'r';
+							break;
+
+						case '\t':
+							buffer[pos] = 't';
+							break;
+
+						case '\f':
+							buffer[pos] = 'f';
+							break;
+
+						case '\b':
+							buffer[pos] = 'b';
 							break;
 						}
 					}
-					buffer[pos] = av.array_value[i];
+					else if (av.array_value[i] >= 0 && av.array_value[i] <= 0x1f)
+					{
+						if (pos + 6 >= bufferLen)
+						{
+							retVal = -7;
+							break;
+						}
+
+						arrayValue_buffer_size = pos;
+
+						arrayValue_buffer_size += sprintf(&buffer[pos], (char*)"\\u00%0.2x", av.array_value[i]);
+						pos = arrayValue_buffer_size - 1;
+
+					}
+					else
+						buffer[pos] = av.array_value[i];
 
 					pos++;
 
@@ -901,13 +1280,15 @@ static int stringify_json_array(vector<array_value> * arrayValues, char * buffer
 			}
 			else
 			{
+				arrayValue_buffer_size = (int)av.value_size;
+
 				if (pos + arrayValue_buffer_size > bufferLen)
 				{
 					retVal = 4;
 					break;
 				}
 
-				strncpy(&buffer[pos],av.array_value, strlen(av.array_value));
+				strncpy(&buffer[pos],av.array_value, (size_t)av.value_size);
 				pos += arrayValue_buffer_size;
 			}
 		}
@@ -1004,9 +1385,9 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 
 				pos += keyItem_buffer_size;
 
-				for (int i = 0; i < (int)sizeof(ki.value); i++)
+				for (int i = 0; i <= (int)ki.value_size; i++)
 				{
-					if (ki.value[i] == 0)
+					if (i == (int)ki.value_size)
 					{
 						if (pos + 1 > bufferLen)
 						{
@@ -1020,7 +1401,7 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 						break;
 					}
 					
-					if (ki.value[i] == '"')
+					if (ki.value[i] == '"' || ki.value[i] == '\\' || ki.value[i] == '\n' || ki.value[i] == '\r' || ki.value[i] == '\t' || ki.value[i] == '\f' || ki.value[i] == '\b')
 					{
 						buffer[pos] = '\\';
 
@@ -1031,8 +1412,52 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 							retVal = 6;
 							break;
 						}
+						switch (ki.value[i])
+						{
+							case '\"':
+								buffer[pos] = '"';
+								break;
+
+							case '\\' :
+								buffer[pos] = '\\';
+								break;
+
+							case '\n':
+								buffer[pos] = 'n';
+								break;
+
+							case '\r':
+								buffer[pos] = 'r';
+								break;
+
+							case '\t':
+								buffer[pos] = 't';
+								break;
+
+							case '\f':
+								buffer[pos] = 'f';
+								break;
+
+							case '\b':
+								buffer[pos] = 'b';
+								break;
+						}
 					}
-					buffer[pos] = ki.value[i];
+					else if (ki.value[i] >= 0 && ki.value[i] <= 0x1f)
+					{
+						if (pos + 6 >= bufferLen)
+						{
+							retVal = -7;
+							break;
+						}
+
+						keyItem_buffer_size = pos;
+
+						keyItem_buffer_size += sprintf(&buffer[pos],(char*)"\\u00%0.2x",ki.value[i]);
+						pos = keyItem_buffer_size - 1;
+
+					}else
+						buffer[pos] = ki.value[i];
 
 					pos++;
 
@@ -1046,7 +1471,7 @@ int stringify_json(json_object * jsonObject, char * buffer, int bufferLen, int *
 			}
 			else
 			{
-				keyItem_buffer_size += (int)strlen(ki.value);
+				keyItem_buffer_size += (int)ki.value_size;
 
 				if (pos + keyItem_buffer_size >= bufferLen)
 				{
@@ -1116,7 +1541,6 @@ int get_json_value(json_object * jsonObject, char * keyName, value_item * out_va
 	int pos = 0;
 	int i = 0, j = 0;
 	key_item * ki = NULL;
-	value_item  vi;
 	array_value * av = NULL;
 	vector<array_value> * av_v = NULL;
 	int keyNameSize = (int)strlen(keyName);
@@ -1136,8 +1560,6 @@ int get_json_value(json_object * jsonObject, char * keyName, value_item * out_va
 		return 2;
 
 	jo = jsonObject;
-
-	memset(&vi, 0, sizeof(value_item));
 
 	while (pos + 1 <= keyNameSize)
 	{

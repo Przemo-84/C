@@ -168,7 +168,7 @@ int http_server::init_server(int port, const char * address)
     {
         listen_thread = new thread(http_server::listenSocket, this, s1, signalFd);
     }
-    catch (std::error_condition error)
+    catch (std::system_error&)
     {
         close(s1);
         s1 = -1;
@@ -305,14 +305,6 @@ void * http_server::processRequest(void * args)
         {
             close(rT.sr.socket);
 
-            while (!rT_queue.empty())
-            {
-
-                close(rT_queue.front().sr.socket);
-
-                rT_queue.pop();
-            }
-
             break;
         }
 
@@ -326,7 +318,7 @@ void * http_server::processRequest(void * args)
 
         int s2 = rT.sr.socket;
 
-        pollfd recvFd{s2, POLLIN, 0};
+        pollfd recvFd[] = { {s2, POLLIN, 0},{httpS->signalFd, POLLIN , 0} };
         const auto deadline = steady_clock::now() + milliseconds(MAX_READ_SOCKET_TIMEOUT);
         int reqStatus = 1; // 0 complete, 1 timeout, 2 bad request, 3 too large, 4 disconnected/error
 
@@ -341,7 +333,8 @@ void * http_server::processRequest(void * args)
             if (timeout < remaining)
                 timeout += milliseconds(1);
 
-            ret = poll(&recvFd, 1, static_cast<int>(timeout.count()));
+            ret = poll(recvFd, 2, static_cast<int>(timeout.count()));
+
             if (ret == 0)
                 break;
 
@@ -354,7 +347,14 @@ void * http_server::processRequest(void * args)
                 break;
             }
 
-            if (recvFd.revents & POLLNVAL)
+            if (recvFd[1].revents & POLLIN)
+            {
+                close(s2);
+                reqStatus = -1;
+                break; 
+            }
+
+            if (recvFd[0].revents & POLLNVAL)
             {
                 reqStatus = 4;
                 break;
@@ -364,7 +364,7 @@ void * http_server::processRequest(void * args)
                 break;
 
             // A peer may close its write side while data is still queued.
-            if (!(recvFd.revents & (POLLIN | POLLHUP | POLLERR)))
+            if (!(recvFd[0].revents & (POLLIN | POLLHUP | POLLERR)))
                 continue;
 
             recvLen = static_cast<int>(recv(s2, buffer, sizeof(buffer), MSG_DONTWAIT));
@@ -372,7 +372,7 @@ void * http_server::processRequest(void * args)
                 continue;
 
             if (recvLen < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)
-                && !(recvFd.revents & (POLLHUP | POLLERR)))
+                && !(recvFd[0].revents & (POLLHUP | POLLERR)))
                 continue;
 
             if (recvLen <= 0)
@@ -419,6 +419,27 @@ void * http_server::processRequest(void * args)
 
                 if (retCode > 0)
                 {
+
+                    if ((int)strlen(contentLength_str) <= 0)
+                        reqStatus = 2;
+                    else
+                    {
+                        for (int i = 0; i < (int)strlen(contentLength_str); i++)
+                        {
+                            if (contentLength_str[i] < '0' || contentLength_str[i] > '9')
+                            {
+                                reqStatus = 2;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (reqStatus == 2)
+                    {
+                        free(contentLength_str);
+                        break;
+                    }
+
                     isHeader = true;
 
                     constexpr size_t CONTENT_LENGTH_PREFIX_SIZE = sizeof("content-length:") - 1;
@@ -440,7 +461,6 @@ void * http_server::processRequest(void * args)
                     char * last;
 
                     errno = 0;
-
 
                     long contentLength = strtol(contentLength_str, &last, 10);
 
@@ -495,6 +515,9 @@ void * http_server::processRequest(void * args)
         //printf("\n\033[35mRequest status = %d\033[0m\n\n", reqStatus);
 
         //cout.flush();
+
+        if (reqStatus == -1)
+            break;
 
         if (reqStatus == 1)
         {
@@ -1458,7 +1481,7 @@ void http_server::clearThreads(bool is_error)
     {
         printf("\033[22;36m");
 
-        printf("\n\nCzakam na zakończenie obsługi rządań...\n\n");
+        printf("\n\nCzekam na zakończenie obsługę żądań...\n\n");
 
         printf("\033[22;0m");
 
@@ -1467,6 +1490,14 @@ void http_server::clearThreads(bool is_error)
 
     {
         lock_guard<mutex> lock(requestThread_queueMutex);
+
+        while (!rT_queue.empty())
+        {
+
+            close(rT_queue.front().sr.socket);
+
+            rT_queue.pop();
+        }
 
         is_init.store(false, std::memory_order_relaxed);
     }
@@ -1482,12 +1513,20 @@ void http_server::clearThreads(bool is_error)
         listen_thread = NULL;
     }
 
-    void * ret;
-
 
     while (processRequest_thread.size() > 0)
     {
-        pthread_join(processRequest_thread.front(), &ret);
+       int ret_ =  pthread_join(processRequest_thread.front(), nullptr);
+
+       if (ret_ != 0)
+       {
+           fprintf(stderr,
+               "Blad pthread_join(): %s (kod %d)\n",
+               strerror(ret_), ret_);
+
+           std::terminate();
+       }
+
         processRequest_thread.erase(processRequest_thread.begin());
 
     }
