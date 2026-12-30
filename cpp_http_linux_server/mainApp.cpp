@@ -11,6 +11,7 @@
 #include <map>
 #include <limits>
 
+
 #include<exception>
 
 
@@ -83,10 +84,7 @@ int main(int argc, char* argv[])
     fstream pl;
     dataConnections dataConnect;  
 
-    int retCode = 0;
-
-    setlocale(LC_ALL, "");
-
+    int retCode = 0;   
    
     //std::map<std::string, std::string> datConnections_map;            // is used when config file is created in standard editor
     //char * dataConnections_fields[]{ (char*)"port"};

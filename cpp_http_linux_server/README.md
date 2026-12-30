@@ -8,6 +8,7 @@ Serwer HTTP dla systemu Linux napisany w C++20. Projekt powstał jako baza więk
 - Odbiór żądań i wysyłanie odpowiedzi z użyciem `poll()` i osobnymi limitami czasu.
 - Routing żądań HTTP do funkcji obsługi.
 - Własny moduł parsowania i serializacji JSON z obsługą zagnieżdżonych obiektów i tablic.
+- Autorski koder UTF-8 zapisuje punkty kodowe Unicode w 1–4 bajtach za pomocą operacji bitowych, niezależnie od ustawień regionalnych systemu. Parser JSON obsługuje pojedyncze sekwencje (np. `\u0142` → `ł`) oraz pary surogatów UTF-16 (np. `\uD83D\uDE00` → 😀).
 - Opcjonalny [moduł SQL](#obsługa-bazy-danych) z pulą połączeń ODBC.
 
 ## Struktura projektu

@@ -7,6 +7,7 @@
 	#include <locale>
 	#include <codecvt>
 
+
 #endif
 
 
@@ -107,63 +108,71 @@ static int parse_unicode(char * buffer, int bufferLen, int * start_position, cha
 
 		unsigned int surogat = (unsigned int)stoi(surogat_ch, 0, 16);
 
-		if (surogat >= min_h_surogat && surogat <= max_h_surogat)
+		if (!is_surogats)
 		{
-			if (bufferLen < pos + 5 || is_surogats)
+			if (surogat >= min_l_surogat && surogat <= max_l_surogat)
 			{
 				retVal = -2;
 				break;
 			}
-			
-			is_surogats = true;
-
 			memcpy((void*)unicode_str, (void*)surogat_ch, (size_t)4);
 
 			memset((void*)surogat_ch, 0, 4);
 
-			pos += 2;
-
-			continue;
-		}
-		else if (surogat >= min_l_surogat && surogat <= max_l_surogat)
-		{
-			if (!is_surogats)
+			if (surogat >= min_h_surogat && surogat <= max_h_surogat)
 			{
-				retVal = -3;
-				break;
-			}
+				if (bufferLen < pos + 5 || is_surogats)
+				{
+					retVal = -3;
+					break;
+				}
 
-			memcpy((void*)&unicode_str[4], (void*)surogat_ch, (size_t)4);
-			break;
+				if (bufferLen < pos + 6)
+				{
+					retVal = -4;
+					break;
+				}
+
+				if (buffer[pos] != '\\' || buffer[pos + 1] != 'u')
+				{
+					retVal = -5;
+					break;
+				}
+
+				is_surogats = true;
+
+				pos += 2;
+
+				continue;
+			}
+			else
+				break;
 		}
 		else
 		{
-			memcpy((void*)unicode_str, (void*)surogat_ch, (size_t)4);
-			break;
+			if (surogat < min_l_surogat || surogat > max_l_surogat)
+			{
+				retVal = -6;
+				break;
+			}
+				memcpy((void*)&unicode_str[4], (void*)surogat_ch, (size_t)4);
+				break;
 		}
 	}
 
 	if (retVal == 0)
 	{
 		unsigned long int u_code_dec = static_cast<unsigned long int> (stoul(unicode_str, 0, 16));
-		size_t ret = 0;
-		char unicode_cstr[10] = { 0 };
-		wchar_t wchar_t_codepoint[3];
+		int ret = 0;
+		char unicode_cstr[4] = { 0 };
 		uint32_t codepoint = 0;
 
 		if (u_code_dec > 0)
 		{
 
-			codepoint = is_surogats ? (uint32_t)(0x10000
-				+ (((u_code_dec >> 16) - min_h_surogat) << 10)
-				+ ((u_code_dec & 0xFFFF) - min_l_surogat)) : (uint32_t)u_code_dec;
-
-
-			memset((void*)wchar_t_codepoint, 0, sizeof(wchar_t) * 3);
-
-			memcpy((void*)wchar_t_codepoint, (void*)&codepoint, sizeof(uint32_t));
-
-			ret = wcstombs(unicode_cstr, (wchar_t*)&wchar_t_codepoint, sizeof(unicode_cstr));
+			codepoint = is_surogats ? (uint32_t)((((u_code_dec >> 16) - 0xD800) << 10) + ((u_code_dec & 0xffff) - 0xDC00) + 0x10000) : (uint32_t)u_code_dec;
+			
+			to_utf8(unicode_cstr, codepoint, ret);
 		}
 		else
 			ret = 1;
@@ -171,16 +180,12 @@ static int parse_unicode(char * buffer, int bufferLen, int * start_position, cha
 		if (ret > 0)
 		{
 
-			//std::wstring_convert<std::codecvt_utf8<char32_t>, char32_t> conv1;
-			//std::string u8str = conv1.to_bytes(decimal_char);
-
-			//const char * u8ch = u8str.c_str();
-
 			memcpy((void*)&out_buffer[*out_buffer_pos], (void*)unicode_cstr, ret);
+
+			*out_buffer_pos += (int)ret;
 		}
 
 		*start_position = pos-1;
-		*out_buffer_pos += (int)ret;
 	}
 	
 	return retVal;
@@ -368,10 +373,34 @@ static int parse_value(char * buffer, int bufferLen, int * start_position, key_i
 
 	}
 
-	if (keyIt.is_exponent && (keyIt.value[i-1] == 'e' || keyIt.value[i-1] == 'E'))
-		retVal = 39;
-
 	keyIt.value_size = (unsigned int)i;
+
+	if (keyIt.is_digit_value)
+	{
+		if (keyIt.value[i - 1] < '0' || keyIt.value[i - 1] > '9')
+			retVal = 39;
+		else if (keyIt.value[0] == '.' || keyIt.value[0] == '+')
+			retVal = 39;
+		else if (keyIt.value[0] == '0' && keyIt.value_size > 1)
+		{
+			if (keyIt.value_size < 3)
+				retVal = 39;
+			else if (keyIt.value[1] != '.' && keyIt.value[1] != 'e' && keyIt.value[1] != 'E')
+				retVal = 39;
+		}
+		else if (keyIt.value[0] == '-' && keyIt.value[1] == '0')
+		{
+			if (keyIt.value_size > 2)
+			{
+				if (keyIt.value_size < 4)
+					retVal = 39;
+				else if (keyIt.value[2] != '.' && keyIt.value[2] != 'e' && keyIt.value[2] != 'E')
+					retVal = 39;
+			}
+		}
+		else if ((keyIt.value[0] == '-') && (keyIt.value[1] < '1' || keyIt.value[1] > '9'))
+			retVal = 39;
+	}
 
 	*start_position = pos;
 
@@ -556,11 +585,34 @@ static int parse_array_value(char * buffer, int bufferLen, int * start_position,
 		}
 	}
 
-
-	if (av.is_exponent && (av.array_value[i-1] == 'e' || av.array_value[i-1] == 'E'))
-			retVal = 16;
-	
 	av.value_size = (unsigned int)i;
+
+	if (av.item_type == NUMBER)
+	{
+		if (av.array_value[i - 1] < '0' || av.array_value[i - 1] > '9')
+			retVal = 16;
+		else if (av.array_value[0] == '.' || av.array_value[0] == '+')
+			retVal = 16;
+		else if (av.array_value[0] == '0' && av.value_size > 1)
+		{
+			if (av.value_size < 3)
+				retVal = 16;
+			else if (av.array_value[1] != '.' && av.array_value[1] != 'e' && av.array_value[1] != 'E')
+				retVal = 16;
+		}
+		else if (av.array_value[0] == '-' && av.array_value[1] == '0')
+		{
+			if (av.value_size > 2)
+			{
+				if (av.value_size < 4)
+					retVal = 16;
+				else if (av.array_value[2] != '.' && av.array_value[2] != 'e' && av.array_value[2] != 'E')
+					retVal = 16;
+			}
+		}
+		else if ((av.array_value[0] == '-') && (av.array_value[1] < '1' || av.array_value[1] > '9'))
+			retVal = 16;
+	}
 
 	*start_position = pos;
 	return retVal;
