@@ -157,7 +157,7 @@ rooting_callback_status get_json(int s2, sockaddr_in sa2, request* req, pthread_
 				{
 					req_respJson_size = sprintf(req_respJson, "{\"json_object\": \"false stringify\"}");
 					http_server::setreq_respStatus(&resp, 500);
-					http_server::setreq_respMessage(&resp, (char*)"Internal Server Error", 1);
+					http_server::setreq_respMessage(&resp, (char*)"Internal Server Error", 21);
 				}
 
 				clearJsonObjectsPointers(&jo);
