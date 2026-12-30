@@ -281,7 +281,7 @@ static int parse_value(char * buffer, int bufferLen, int * start_position, key_i
 		}
 		else
 		{
-			if (buffer[pos] == '\r' || buffer[pos] == '\n')
+			if (buffer[pos] == '\r' || buffer[pos] == '\n' || (unsigned char)buffer[pos] < 0x20)
 			{
 				retVal = 36; break;
 			}
@@ -329,6 +329,7 @@ static int parse_value(char * buffer, int bufferLen, int * start_position, key_i
 
 					case '\\':
 						keyIt.value[i++] = '\\';
+
 						break;
 					case 'n':
 						keyIt.value[i++] = '\n';
@@ -350,9 +351,12 @@ static int parse_value(char * buffer, int bufferLen, int * start_position, key_i
 						keyIt.value[i++] = '\f';
 						break;
 
-					default:
-						keyIt.value[i++] = buffer[pos];
+					case '/':
+						keyIt.value[i++] = '/';
 						break;
+
+					default:
+						return retVal = 37;
 				}
 
 				is_value_first_slash = false;
@@ -501,7 +505,7 @@ static int parse_array_value(char * buffer, int bufferLen, int * start_position,
 		}
 		else
 		{
-			if (buffer[pos] == '\r' || buffer[pos] == '\n')
+			if (buffer[pos] == '\r' || buffer[pos] == '\n' || (unsigned char)buffer[pos] < 0x20)
 			{
 				retVal = 13; break;
 			}
@@ -544,6 +548,10 @@ static int parse_array_value(char * buffer, int bufferLen, int * start_position,
 
 					break;
 
+					case '\\':
+						av.array_value[i++] = '\\';
+						break;
+
 					case 'n':
 						av.array_value[i++] = '\n';
 						break;
@@ -564,9 +572,12 @@ static int parse_array_value(char * buffer, int bufferLen, int * start_position,
 						av.array_value[i++] = '\f';
 						break;
 
-					default:
-						av.array_value[i++] = buffer[pos];
+					case '/':
+						av.array_value[i++] = '/';
 						break;
+
+					default:
+						return retVal = 14;
 				}
 
 				is_value_first_slash = false;
@@ -808,6 +819,8 @@ static int parse_json_array(char * buffer, int bufferLen, int * start_position, 
 			{
 				pos++;
 
+				is_nextValue = true;
+
 				if (pos + 1 > bufferLen)
 				{
 					retVal = 17; break;
@@ -836,7 +849,6 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 	int retVal = 0;
 	json_object * joP = NULL;
 	key_item keyIt {};
-	bool is_anyKey = false;
 	bool is_nextKey = false;
 	unsigned int stack_level = stackLevel == NULL ? 0 : *stackLevel + 1;
 
@@ -1112,6 +1124,9 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 				break;
 		}
 
+		while (pos + 1 < bufferLen && (buffer[pos] == ' ' || buffer[pos] == '\t' || buffer[pos] == '\r' || buffer[pos] == '\n'))
+			pos++;
+
 		if (buffer[pos] == ',')
 		{
 			is_nextKey = true;
@@ -1125,8 +1140,6 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 		if(keyIt.next == NULL && !keyIt.is_array_value)
 			joP->key_items.push_back(keyIt);
 
-		if (!is_anyKey)
-			is_anyKey = true;
 
 		if (!is_nextKey)
 		{
@@ -1153,23 +1166,19 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 
 	if (retVal == 0 && start_position == NULL)
 	{
-		if (!is_anyKey)
-			retVal = 45;
-		else
+		pos++;
+
+		while (pos < bufferLen)
 		{
+			if (buffer[pos] != ' ' && buffer[pos] != '\r' && buffer[pos] != '\n' && buffer[pos] != '\t')
+			{
+				retVal = 46; break;
+			}
+
 			pos++;
 
-			while (pos +1 < bufferLen)
-			{
-				if (buffer[pos] != ' ' && buffer[pos] != '\r' && buffer[pos] != '\n' && buffer[pos] != '\t')
-				{
-					retVal = 46; break;
-				}
-
-				pos++;
-
-			}
 		}
+		
 	}
 
 	if (retVal != 0 && start_position == NULL)

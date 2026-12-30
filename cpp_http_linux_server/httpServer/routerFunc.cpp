@@ -140,7 +140,7 @@ rooting_callback_status get_json(int s2, sockaddr_in sa2, request* req, pthread_
 
 	if ((strcmp(req->method, "POST") == 0) && http_server::getRequestHeader(req->headers, req->requestHeaders_count, &req_resp_h, (char*)"Content-Type", 12))
 	{
-		if (strcmp(req_resp_h.header_value, "application/json") == 0)
+		if (strncmp(req_resp_h.header_value, "application/json",(size_t)16) == 0)
 		{
 			int i = parse_json(req->bodyBuffer, req->bodyBuffer_size, NULL, &jo);
 
