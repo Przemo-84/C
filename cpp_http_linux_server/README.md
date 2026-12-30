@@ -137,10 +137,16 @@ Wartości w [httpServer.h](httpServer/httpServer.h) obowiązują po przebudowani
 | `MAX_ACCEPT_SOCKETS_COUNT` | 200 | Limit gniazd oczekujących w kolejce. Wartość `0` wyłącza limit. |
 | `MAX_READ_SOCKET_TIMEOUT` | 6000 ms | Czas na odczyt całego żądania od pobrania gniazda z kolejki. |
 | `MAX_SEND_SOCKET_TIMEOUT` | 6000 ms | Czas na wysłanie całej odpowiedzi. |
-| `MAX_REQ_BUFFER` | 15 000 B | Bufor żądania HTTP. Na linię żądania, nagłówki, separatory i treść przypada łącznie 14 999 B. Ostatni bajt jest zarezerwowany na `\0`. |
-| `MAX_RESP_BUFFER` | 15 000 B | Bufor odpowiedzi HTTP obejmujący linię statusu, nagłówki, separatory i treść. |
+| `MAX_REQ_BUFFER` | 25 000 B | Bufor żądania HTTP. Na linię żądania, nagłówki, separatory i treść przypada łącznie 24 999 B. Ostatni bajt jest zarezerwowany na `\0`. |
+| `MAX_RESP_BUFFER` | 25 000 B | Bufor odpowiedzi HTTP obejmujący linię statusu, nagłówki, separatory i treść. |
 | `MAX_REQUEST_HEADERS` | 200 | Limit nagłówków żądania. |
 | `MAX_REQUEST_PARAMS` | 200 | Limit parametrów żądania. |
+
+### Limity JSON
+
+W [jsonConv.h](jsonConvert/jsonConv.h) stała `MAX_PARSER_RECURSIVE_DEPP_COUNT` wynosi `45`. Parser liczy obiekt główny jako poziom 0. Każdy zagnieżdżony obiekt lub tablica zwiększa poziom o 1. Próba wejścia na poziom 46 kończy się błędem `-1`.
+
+W [routerFunc.cpp](httpServer/routerFunc.cpp) funkcja `get_json()` używa bufora `jsonBuffer` o rozmiarze 25 000 B do serializacji JSON. Cała odpowiedź wraz z nagłówkami musi się również zmieścić w buforze `MAX_RESP_BUFFER`.
 
 ## Endpointy HTTP
 
@@ -148,7 +154,7 @@ Serwer obsługuje jedno żądanie na połączenie TCP (`Connection: close`).
 
 - `GET /` — zwraca prostą stronę HTML ze statusem serwera;
 - `GET /getJson` — zwraca przykładowy obiekt JSON.
-- `POST /` — przyjmuje obiekt JSON i zwraca jego zawartość jako JSON z kodem `200 OK`. Wymaga nagłówka `Content-Type: application/json` z dokładnie taką wartością, bez dodatkowych parametrów. Formatowanie odpowiedzi może różnić się od formatowania żądania.
+- `POST /` — przyjmuje obiekt JSON i zwraca jego zawartość jako JSON z kodem `200 OK`. Akceptuje nagłówek `Content-Type: application/json`, również z parametrem `charset=utf-8`. Formatowanie odpowiedzi może różnić się od formatowania żądania.
 
 ## Przykładowa konfiguracja Nginx
 

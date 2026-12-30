@@ -15,10 +15,8 @@ int clearJsonObjectsPointers(json_object * jsonObject)
 {
 	key_item ki;
 
-	while (!jsonObject->key_items.empty())
+	for(auto &ki : jsonObject->key_items)
 	{
-		ki = jsonObject->key_items.front();
-
 		if (ki.next != NULL)
 		{
 			clearJsonObjectsPointers((json_object*)ki.next);
@@ -29,11 +27,9 @@ int clearJsonObjectsPointers(json_object * jsonObject)
 		if (!ki.arrayValues.empty())
 			clearJsonObjectsArrays(&ki.arrayValues);
 
-		
-
-		jsonObject->key_items.erase(jsonObject->key_items.begin());
 	}
-
+	
+	jsonObject->key_items.clear();
 
 	return 0;
 }
@@ -42,9 +38,8 @@ int clearJsonObjectsArrays(vector<array_value> * arrayValues)
 {
 	array_value av;
 
-	while (!arrayValues->empty())
+	for(auto &av : *arrayValues)
 	{
-		av = arrayValues->front();
 
 		if (av.next != NULL && av.item_type == ARRAY)
 		{
@@ -58,10 +53,9 @@ int clearJsonObjectsArrays(vector<array_value> * arrayValues)
 			
 			delete((json_object*)av.jsonObject);
 		}
-
-		arrayValues->erase(arrayValues->begin());
 	}
 
+	arrayValues->clear();
 
 	return 0;
 }
@@ -882,28 +876,33 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 
 	while (1)
 	{
+
+		while (pos < bufferLen &&
+			(buffer[pos] == ' ' || buffer[pos] == '\t' ||
+				buffer[pos] == '\r' || buffer[pos] == '\n'))
+		{
+			pos++;
+		}
+
+		if (pos >= bufferLen)
+		{
+			retVal = 13;
+			break;
+		}
+
 		if (buffer[pos] == '}' && !is_nextKey)
 			break;
-		
-		while (buffer[pos] != '"')
+
+		if (buffer[pos] != '"')
 		{
-			if (buffer[pos] != ' ' && buffer[pos] != '\r' && buffer[pos] != '\n' && buffer[pos] != '\t')
-			{
-				retVal = 8; break;
-			}
-
-			pos++;
-
-			if (pos >= bufferLen)
-			{
-				retVal = 13; break;
-			}
-
+			retVal = 8;
+			break;
 		}
 
 		if (joP == NULL)
 		{
-			retVal = 14; break;
+			retVal = 14;
+			break;
 		}
 
 		if (retVal != 0)
@@ -963,7 +962,7 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 
 		while (buffer[pos] != ':')
 		{
-			if (buffer[pos] != ' ' && buffer[pos] != '\t')
+			if (buffer[pos] != ' ' && buffer[pos] != '\t' && buffer[pos] != '\r' && buffer[pos] != '\n')
 			{
 				retVal = 20; break;
 			}
@@ -986,7 +985,7 @@ int parse_json(char * buffer, int bufferLen, int * start_position, json_object *
 			retVal = 20; break;
 		}
 
-		while (buffer[pos] == ' ' || buffer[pos] == '\t')
+		while (buffer[pos] == ' ' || buffer[pos] == '\t' || buffer[pos] == '\r' || buffer[pos] == '\n')
 		{
 			pos++;
 

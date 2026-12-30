@@ -105,7 +105,7 @@ rooting_callback_status get_json(int s2, sockaddr_in sa2, request* req, pthread_
 
 	rooting_callback_status rcs;
 
-	char jsonBuffer[1500];
+	char jsonBuffer[25000];
 
 	char req_respJson[100];
 
@@ -142,31 +142,40 @@ rooting_callback_status get_json(int s2, sockaddr_in sa2, request* req, pthread_
 	{
 		if (strncmp(req_resp_h.header_value, "application/json",(size_t)16) == 0)
 		{
-			int i = parse_json(req->bodyBuffer, req->bodyBuffer_size, NULL, &jo);
-
-			if (i == 0)
+			if (req_resp_h.header_value[16] != ';' && req_resp_h.header_value[16] != '\0' && req_resp_h.header_value[16] != ' ')
 			{
-				i = stringify_json(&jo, jsonBuffer, sizeof(jsonBuffer), NULL);
-
-				if (i == 0)
-				{
-					int l = (int)strlen(jsonBuffer);
-					http_server::addreq_respBuffer(&resp, jsonBuffer, l);
-				}
-				else
-				{
-					req_respJson_size = sprintf(req_respJson, "{\"json_object\": \"false stringify\"}");
-					http_server::setreq_respStatus(&resp, 500);
-					http_server::setreq_respMessage(&resp, (char*)"Internal Server Error", 21);
-				}
-
-				clearJsonObjectsPointers(&jo);
+				req_respJson_size = sprintf(req_respJson, "{\"json_object\": \"false contnet type\"}");
+				http_server::setreq_respStatus(&resp, 400);
+				http_server::setreq_respMessage(&resp, (char*)"Bad Request", 11);
 			}
 			else
 			{
-				req_respJson_size = sprintf(req_respJson, "{\"json_object\": \"false parser\"}");
-				http_server::setreq_respStatus(&resp, 400);
-				http_server::setreq_respMessage(&resp, (char*)"Bad Request", 11);
+				int i = parse_json(req->bodyBuffer, req->bodyBuffer_size, NULL, &jo);
+
+				if (i == 0)
+				{
+					i = stringify_json(&jo, jsonBuffer, sizeof(jsonBuffer), NULL);
+
+					if (i == 0)
+					{
+						int l = (int)strlen(jsonBuffer);
+						http_server::addreq_respBuffer(&resp, jsonBuffer, l);
+					}
+					else
+					{
+						req_respJson_size = sprintf(req_respJson, "{\"json_object\": \"false stringify\"}");
+						http_server::setreq_respStatus(&resp, 500);
+						http_server::setreq_respMessage(&resp, (char*)"Internal Server Error", 21);
+					}
+
+					clearJsonObjectsPointers(&jo);
+				}
+				else
+				{
+					req_respJson_size = sprintf(req_respJson, "{\"json_object\": \"false parser\"}");
+					http_server::setreq_respStatus(&resp, 400);
+					http_server::setreq_respMessage(&resp, (char*)"Bad Request", 11);
+				}
 			}
 		}
 		else

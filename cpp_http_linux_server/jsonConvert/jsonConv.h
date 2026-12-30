@@ -22,31 +22,31 @@ using namespace std;
 
 	#define MAX_ARRAY_VALUE_SIZE 1000
 
-	#define MAX_PARSER_RECURSIVE_DEPP_COUNT 25
+	#define MAX_PARSER_RECURSIVE_DEPP_COUNT 45
 
 	//---------------makros for utf8 decode/encode---------------
 
 
 	#define to_utf8_8bit(out_buff, in_codepoint, out_bytes_count)\
-					out_buff[0] = (0x7F & in_codepoint);\
+					out_buff[0] = (char)(0x7F & in_codepoint);\
 					out_bytes_count = 1;
 
 	#define to_utf8_16bit(out_buff, in_codepoint, out_bytes_count)\
-					out_buff[0] = (0xC0 | (in_codepoint >> 6));\
-					out_buff[1] = (0x80 | (in_codepoint & 0x3F));\
+					out_buff[0] = (char)(0xC0 | (in_codepoint >> 6));\
+					out_buff[1] = (char)(0x80 | (in_codepoint & 0x3F));\
 					out_bytes_count = 2;
 
 	#define to_utf8_24bit(out_buff, in_codepoint, out_bytes_count)\
-					out_buff[0] = (0xE0 | (in_codepoint >> 12));\
-					out_buff[1] = (0x80 | ((in_codepoint >> 6) & 0x3F ));\
-					out_buff[2] = (0x80 | (in_codepoint & 0x3F));\
+					out_buff[0] = (char)(0xE0 | (in_codepoint >> 12));\
+					out_buff[1] = (char)(0x80 | ((in_codepoint >> 6) & 0x3F ));\
+					out_buff[2] = (char)(0x80 | (in_codepoint & 0x3F));\
 					out_bytes_count = 3;
 
 	#define to_utf8_32bit(out_buff, in_codepoint, out_bytes_count)\
-					out_buff[0] = (0xF0 | (in_codepoint >> 18));\
-					out_buff[1] = (0x80 | ((in_codepoint >> 12) & 0x3F ));\
-					out_buff[2] = (0x80 | ((in_codepoint >> 6) & 0x3F ));\
-					out_buff[3] = (0x80 | (in_codepoint & 0x3F));\
+					out_buff[0] = (char)(0xF0 | (in_codepoint >> 18));\
+					out_buff[1] = (char)(0x80 | ((in_codepoint >> 12) & 0x3F ));\
+					out_buff[2] = (char)(0x80 | ((in_codepoint >> 6) & 0x3F ));\
+					out_buff[3] = (char)(0x80 | (in_codepoint & 0x3F));\
 					out_bytes_count = 4;
 
 	

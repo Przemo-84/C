@@ -24,9 +24,9 @@
 
 #endif
 
-#define MAX_REQ_BUFFER 15000
+#define MAX_REQ_BUFFER 25000
 
-#define MAX_RESP_BUFFER 15000
+#define MAX_RESP_BUFFER 25000
 
 #define MAX_HEADER_ITEM_SISE 50
 
