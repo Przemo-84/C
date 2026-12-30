@@ -564,7 +564,7 @@ void * http_server::processRequest(void * args)
 
             if (ret != 0)
             {
-                send_serverError(rT.sr.socket, 500, (char*)"Bad Getway", 10, NULL, false);
+                send_serverError(rT.sr.socket, 400, (char*)"Bad Request", 11, NULL, false);
 
                 clearRequestPointers(req);
 
@@ -1831,7 +1831,7 @@ int http_server::requestRoute(int s2, sockaddr_in sa2, request * req, pthread_t 
     if (!is_root)
         send_serverError(s2, 404, (char*)"Not Found", 9, rcs.allow_origin, rcs.allow_credentials);
     else if (rcs.status == REQUEST_STATUS_FAILED)
-        send_serverError(s2, 500, (char*)"Bad Getway", 10, rcs.allow_origin, rcs.allow_credentials);
+        send_serverError(s2, 500, (char*)"Internal Server Error", 21, rcs.allow_origin, rcs.allow_credentials);
     else if(rcs.status == REQUEST_STATUS_FORBIDDEN)
         send_serverError(s2, 403, (char *)"Forbidden", 9, rcs.allow_origin, rcs.allow_credentials);
     
