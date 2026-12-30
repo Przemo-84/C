@@ -13,8 +13,6 @@
 
 int clearJsonObjectsPointers(json_object * jsonObject)
 {
-	key_item ki;
-
 	for(auto &ki : jsonObject->key_items)
 	{
 		if (ki.next != NULL)
@@ -36,8 +34,6 @@ int clearJsonObjectsPointers(json_object * jsonObject)
 
 int clearJsonObjectsArrays(vector<array_value> * arrayValues)
 {
-	array_value av;
-
 	for(auto &av : *arrayValues)
 	{
 
